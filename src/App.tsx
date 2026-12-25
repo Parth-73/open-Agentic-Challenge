@@ -1,17 +1,25 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
+  addEdge,
+  applyEdgeChanges,
+  applyNodeChanges,
   Background,
   Controls,
   MiniMap,
+  Panel,
   ReactFlow,
+  type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
+  type NodeChange,
 } from "@xyflow/react";
-import { Play, Sparkles, KeyRound, Download, Globe } from "lucide-react";
+import { Play, Sparkles, KeyRound, Download, Globe, Plus, LayoutGrid } from "lucide-react";
 import { DAG_TEMPLATES } from "./data/templates";
 import { compileDagToAgenticSpec } from "./compiler/specCompiler";
 import { AgentNodeCard } from "./components/AgentNodeCard";
 import { ByokModal } from "./components/ByokModal";
+import { NodeInspectorPanel } from "./components/NodeInspectorPanel";
 import {
   loadByokConfig,
   PROVIDER_DEFAULTS,
@@ -47,6 +55,91 @@ export default function App() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [logs, setLogs] = useState<NodeRunLog[]>([]);
   const [activeTab, setActiveTab] = useState<"runs" | "spec">("runs");
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  const selectedNode = useMemo(
+    () => activeDag.nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [activeDag.nodes, selectedNodeId]
+  );
+
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    setActiveDag((prev) => {
+      const rfNodes: Node[] = prev.nodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: n.data as unknown as Record<string, unknown>,
+      }));
+      const nextRf = applyNodeChanges(changes, rfNodes);
+      const byId = new Map(prev.nodes.map((n) => [n.id, n]));
+      return {
+        ...prev,
+        nodes: nextRf
+          .map((rn) => {
+            const orig = byId.get(rn.id);
+            return orig ? { ...orig, position: rn.position } : null;
+          })
+          .filter((n): n is NonNullable<typeof n> => n !== null),
+      };
+    });
+  }, []);
+
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
+    setActiveDag((prev) => {
+      const nextEdges = applyEdgeChanges<Edge>(changes, prev.edges as Edge[]);
+      return {
+        ...prev,
+        edges: nextEdges.map((e) => ({
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          label: typeof e.label === "string" ? e.label : undefined,
+        })),
+      };
+    });
+  }, []);
+
+  const onConnect = useCallback((connection: Connection) => {
+    setActiveDag((prev) => {
+      const nextEdges = addEdge(connection, prev.edges as Edge[]);
+      return {
+        ...prev,
+        edges: nextEdges.map((e) => ({
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          label: typeof e.label === "string" ? e.label : undefined,
+        })),
+      };
+    });
+  }, []);
+
+  const handleAddNode = () => {
+    const id = `agent_${Date.now().toString().slice(-4)}`;
+    const newNode = {
+      id,
+      type: "causal_agent" as const,
+      position: { x: 80, y: 80 },
+      data: {
+        label: "New Agent Node",
+        kind: "causal_agent" as const,
+        instructions: "Describe what this agent should analyze or do.",
+        status: "idle" as const,
+      },
+    };
+    setActiveDag((prev) => ({
+      ...prev,
+      nodes: layoutDagNodes([...prev.nodes, newNode], prev.edges),
+    }));
+    setSelectedNodeId(id);
+  };
+
+  const handleAutoLayout = () => {
+    setActiveDag((prev) => ({
+      ...prev,
+      nodes: layoutDagNodes(prev.nodes, prev.edges),
+    }));
+  };
 
   const compiled = useMemo(() => compileDagToAgenticSpec(activeDag), [activeDag]);
 
@@ -288,18 +381,63 @@ export default function App() {
 
         {/* Center Canvas + Bottom Inspector */}
         <section className="lg:col-span-9 flex flex-col min-h-0">
-          <div className="flex-1 min-h-[320px]">
-            <ReactFlow
-              nodes={flowNodes}
-              edges={flowEdges}
-              nodeTypes={NODE_TYPES}
-              fitView
-              colorMode="dark"
-            >
-              <Background gap={18} color="#1e293b" />
-              <Controls />
-              <MiniMap nodeColor="#4f46e5" maskColor="rgba(2, 6, 23, 0.7)" />
-            </ReactFlow>
+          <div className="flex-1 min-h-[320px] flex min-w-0">
+            <div className="flex-1 min-w-0">
+              <ReactFlow
+                nodes={flowNodes}
+                edges={flowEdges}
+                nodeTypes={NODE_TYPES}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onConnect={onConnect}
+                onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+                onPaneClick={() => setSelectedNodeId(null)}
+                fitView
+                colorMode="dark"
+              >
+                <Background gap={18} color="#1e293b" />
+                <Controls />
+                <MiniMap nodeColor="#4f46e5" maskColor="rgba(2, 6, 23, 0.7)" />
+                <Panel position="top-right" className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAddNode}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Node
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAutoLayout}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    Auto-Layout
+                  </button>
+                </Panel>
+              </ReactFlow>
+            </div>
+            {selectedNode && (
+              <NodeInspectorPanel
+                node={selectedNode}
+                onChange={(updated) =>
+                  setActiveDag((prev) => ({
+                    ...prev,
+                    nodes: prev.nodes.map((n) => (n.id === updated.id ? updated : n)),
+                  }))
+                }
+                onDelete={(nodeId) => {
+                  setActiveDag((prev) => ({
+                    ...prev,
+                    nodes: prev.nodes.filter((n) => n.id !== nodeId),
+                    edges: prev.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+                  }));
+                  setSelectedNodeId(null);
+                }}
+                onClose={() => setSelectedNodeId(null)}
+              />
+            )}
           </div>
 
           <div className="h-56 border-t border-slate-800 bg-slate-900/70 flex flex-col">
