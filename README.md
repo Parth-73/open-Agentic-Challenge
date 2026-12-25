@@ -1,3 +1,4 @@
+<img width="1672" height="941" alt="ResourceOS Agentic Network View" src="https://github.com/user-attachments/assets/dfa429c1-df31-4be0-bcf1-c66f84ef224a" />
 # open-Agentic-Challenge
 # ResourceOS
 ### The Open Internet of Shared Resources
