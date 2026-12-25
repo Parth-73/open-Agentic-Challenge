@@ -60,7 +60,6 @@ export default function App() {
   const [isRunning, setIsRunning] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [logs, setLogs] = useState<NodeRunLog[]>([]);
-  const [logs, setLogs] = useState<NodeRunLog[]>([]);
   const [runHistory, setRunHistory] = useState<DagRunRecord[]>(() => loadRunHistory());
   const [activeTab, setActiveTab] = useState<"runs" | "grid" | "spec">("runs");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
