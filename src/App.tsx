@@ -13,6 +13,12 @@ import { compileDagToAgenticSpec } from "./compiler/specCompiler";
 import { AgentNodeCard } from "./components/AgentNodeCard";
 import { ByokModal } from "./components/ByokModal";
 import {
+  AirflowRunGrid,
+  loadRunHistory,
+  saveRunRecord,
+  type DagRunRecord,
+} from "./components/AirflowRunGrid";
+import {
   loadByokConfig,
   PROVIDER_DEFAULTS,
   saveByokConfig,
@@ -46,7 +52,8 @@ export default function App() {
   const [isRunning, setIsRunning] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [logs, setLogs] = useState<NodeRunLog[]>([]);
-  const [activeTab, setActiveTab] = useState<"runs" | "spec">("runs");
+  const [runHistory, setRunHistory] = useState<DagRunRecord[]>(() => loadRunHistory());
+  const [activeTab, setActiveTab] = useState<"runs" | "grid" | "spec">("runs");
 
   const compiled = useMemo(() => compileDagToAgenticSpec(activeDag), [activeDag]);
 
@@ -141,8 +148,17 @@ export default function App() {
     };
 
     try {
+      const start = performance.now();
       const runLogs = await executeDagInBrowser(activeDag, runInput, byok, updateNodeStatus);
       setLogs(runLogs);
+      const nextHistory = saveRunRecord({
+        runId: `run_${Date.now()}`,
+        dagId: activeDag.id,
+        timestamp: new Date().toLocaleTimeString(),
+        totalMs: Math.round(performance.now() - start),
+        logs: runLogs,
+      });
+      setRunHistory(nextHistory);
     } finally {
       setIsRunning(false);
     }
@@ -311,7 +327,16 @@ export default function App() {
                   activeTab === "runs" ? "text-indigo-400" : "text-slate-400"
                 }`}
               >
-                Airflow Run Inspector ({logs.length})
+                Live Run Logs ({logs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("grid")}
+                className={`font-medium ${
+                  activeTab === "grid" ? "text-indigo-400" : "text-slate-400"
+                }`}
+              >
+                Airflow Run Grid
               </button>
               <button
                 type="button"
@@ -348,6 +373,12 @@ export default function App() {
                     ))}
                   </div>
                 )
+              ) : activeTab === "grid" ? (
+                <AirflowRunGrid
+                  dagId={activeDag.id}
+                  nodes={activeDag.nodes}
+                  history={runHistory}
+                />
               ) : (
                 <pre className="font-mono text-[11px] text-slate-300 whitespace-pre-wrap">
                   {JSON.stringify(compiled, null, 2)}
