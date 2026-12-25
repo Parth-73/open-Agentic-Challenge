@@ -15,11 +15,12 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { Play, Sparkles, KeyRound, Download, Globe, Plus, LayoutGrid } from "lucide-react";
-import { DAG_TEMPLATES } from "./data/templates";
+import { DAG_TEMPLATES, type TemplatePreset } from "./data/templates";
 import { compileDagToAgenticSpec, validateDagSpec } from "./compiler/specCompiler";
 import { AgentNodeCard } from "./components/AgentNodeCard";
 import { ByokModal } from "./components/ByokModal";
 import { NodeInspectorPanel } from "./components/NodeInspectorPanel";
+import { CausalSummaryView } from "./components/CausalSummaryView";
 import {
   AirflowRunGrid,
   loadRunHistory,
@@ -53,7 +54,7 @@ const NODE_TYPES = {
 export default function App() {
   const [activeDag, setActiveDag] = useState<AgentDagSpec>(DAG_TEMPLATES[0]);
   const [prompt, setPrompt] = useState("");
-  const [runInput, setRunInput] = useState("");
+  const [runInput, setRunInput] = useState(DAG_TEMPLATES[0].sampleInput);
   const [peerUrl, setPeerUrl] = useState("");
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig());
   const [showByok, setShowByok] = useState(false);
@@ -157,9 +158,10 @@ export default function App() {
         id: n.id,
         type: n.type,
         position: n.position,
+        selected: n.id === selectedNodeId,
         data: n.data as unknown as Record<string, unknown>,
       })),
-    [activeDag.nodes]
+    [activeDag.nodes, selectedNodeId]
   );
 
   const flowEdges: Edge[] = useMemo(
@@ -170,14 +172,16 @@ export default function App() {
         target: e.target,
         label: e.label,
         animated: isRunning,
-        style: { stroke: "#6366f1" },
+        style: { stroke: "#0ea5e9" },
         labelStyle: { fill: "#cbd5e1", fontSize: 10 },
       })),
     [activeDag.edges, isRunning]
   );
 
-  const handleSelectTemplate = (tpl: AgentDagSpec) => {
+  const handleSelectTemplate = (tpl: TemplatePreset) => {
     setActiveDag(tpl);
+    setRunInput(tpl.sampleInput);
+    setSelectedNodeId(null);
     setLogs([]);
   };
 
@@ -187,6 +191,8 @@ export default function App() {
     try {
       const next = await generateDagFromPrompt(prompt.trim(), byok);
       setActiveDag(next);
+      setRunInput(prompt.trim());
+      setSelectedNodeId(null);
       setLogs([]);
     } finally {
       setIsGenerating(false);
@@ -268,18 +274,16 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadSpec = () => {
-    downloadJson(`${activeDag.id}.agentic-bundle.json`, compiled);
-  };
-
   return (
-    <div className="h-screen flex flex-col bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="h-screen flex flex-col bg-[#0B0F14] text-slate-100">
+      <header className="border-b border-slate-800 bg-[#111722] px-5 py-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-base font-semibold tracking-tight">Open Agentic DAG Studio</h1>
+          <h1 className="text-base font-semibold tracking-tight text-slate-100">
+            Open Agentic DAG Studio
+          </h1>
           <p className="text-xs text-slate-400">
-            Browser-native causal &amp; agentic workflow builder ·{" "}
-            <span className="text-indigo-400">{PROVIDER_DEFAULTS[byok.provider].label}</span>
+            Browser-native causal &amp; agentic workflow workbench —{" "}
+            <span className="text-sky-400">{PROVIDER_DEFAULTS[byok.provider].label}</span>
           </p>
         </div>
 
@@ -288,31 +292,31 @@ export default function App() {
             href="/agent-manifest.json"
             target="_blank"
             rel="noreferrer"
-            className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-mono"
+            className="px-3 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700 font-mono"
           >
             agent-manifest.json
           </a>
           <button
             type="button"
-            onClick={handleDownloadSpec}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700"
+            onClick={() => downloadJson(`${activeDag.id}.agentic-bundle.json`, compiled)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Spec
+            Export Bundle
           </button>
           <button
             type="button"
             onClick={() => setShowByok(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700"
           >
             <KeyRound className="w-3.5 h-3.5" />
-            BYOK
+            BYOK Keys
           </button>
           <button
             type="button"
             disabled={isRunning}
             onClick={handleRun}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-medium"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 disabled:opacity-50 font-semibold"
           >
             <Play className="w-3.5 h-3.5" />
             {isRunning ? "Running..." : "Run in Browser"}
@@ -321,42 +325,42 @@ export default function App() {
       </header>
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
-        {/* Left Sidebar */}
-        <aside className="lg:col-span-3 border-r border-slate-800 p-4 space-y-5 overflow-y-auto">
+        {/* Left Control Rail */}
+        <aside className="lg:col-span-3 border-r border-slate-800 bg-[#111722]/70 p-4 space-y-5 overflow-y-auto">
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-300">
-              1. Generate DAG from Natural Language
+              Generate workflow from goal
             </label>
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="e.g. Track semiconductor tariffs, analyze 1st & 2nd order effects on NVDA & TSMC..."
-              className="w-full h-20 rounded bg-slate-900 border border-slate-700 p-2 text-xs"
+              placeholder="Describe what to monitor or coordinate..."
+              className="w-full h-20 rounded bg-[#0B0F14] border border-slate-700 p-2 text-xs focus:border-sky-500 focus:outline-none"
             />
             <button
               type="button"
               disabled={isGenerating || !prompt.trim()}
               onClick={handleGenerate}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-medium"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-medium text-white"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {isGenerating ? "Generating..." : "Auto-Generate DAG"}
+              {isGenerating ? "Generating..." : "Build DAG"}
             </button>
           </div>
 
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-300">
-              2. Starter Templates
+              Showcase templates
             </label>
             {DAG_TEMPLATES.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
                 onClick={() => handleSelectTemplate(tpl)}
-                className={`w-full text-left p-2.5 rounded border text-xs ${
+                className={`w-full text-left p-2.5 rounded border text-xs transition-colors ${
                   activeDag.id === tpl.id
-                    ? "border-indigo-500 bg-indigo-950/40"
-                    : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
+                    ? "border-sky-500 bg-sky-950/30"
+                    : "border-slate-800 bg-[#0B0F14] hover:border-slate-700"
                 }`}
               >
                 <div className="font-medium text-slate-100">{tpl.name}</div>
@@ -367,19 +371,19 @@ export default function App() {
 
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-300">
-              3. Import Peer Agentic Site (URL)
+              Connect peer agentic site
             </label>
             <div className="flex gap-1.5">
               <input
                 value={peerUrl}
                 onChange={(e) => setPeerUrl(e.target.value)}
                 placeholder="https://site.com/agent-manifest.json"
-                className="flex-1 rounded bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs font-mono"
+                className="flex-1 rounded bg-[#0B0F14] border border-slate-700 px-2 py-1.5 text-xs font-mono focus:border-sky-500 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleAddPeerNode}
-                className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs"
+                className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs"
                 title="Add Peer Agentic Node"
               >
                 <Globe className="w-3.5 h-3.5" />
@@ -389,20 +393,21 @@ export default function App() {
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-300">
-              4. Run Input / Query
+              Run input
             </label>
-            <input
+            <textarea
               value={runInput}
               onChange={(e) => setRunInput(e.target.value)}
-              placeholder="Optional input for this run..."
-              className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs"
+              rows={3}
+              placeholder="Enter event, tickers, or resource requirements..."
+              className="w-full rounded bg-[#0B0F14] border border-slate-700 p-2 text-xs focus:border-sky-500 focus:outline-none"
             />
           </div>
         </aside>
 
-        {/* Center Canvas + Bottom Inspector */}
+        {/* Center Canvas + Bottom Dock */}
         <section className="lg:col-span-9 flex flex-col min-h-0">
-          <div className="flex-1 min-h-[320px] flex min-w-0">
+          <div className="flex-1 min-h-[300px] flex min-w-0">
             <div className="flex-1 min-w-0">
               <ReactFlow
                 nodes={flowNodes}
@@ -416,14 +421,14 @@ export default function App() {
                 fitView
                 colorMode="dark"
               >
-                <Background gap={18} color="#1e293b" />
+                <Background gap={20} color="#1e293b" />
                 <Controls />
-                <MiniMap nodeColor="#4f46e5" maskColor="rgba(2, 6, 23, 0.7)" />
+                <MiniMap nodeColor="#0ea5e9" maskColor="rgba(11, 15, 20, 0.75)" />
                 <Panel position="top-right" className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={handleAddNode}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-100"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#111722] hover:bg-slate-800 border border-slate-700 text-xs text-slate-100"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add Node
@@ -431,7 +436,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleAutoLayout}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-100"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#111722] hover:bg-slate-800 border border-slate-700 text-xs text-slate-100"
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
                     Auto-Layout
@@ -461,22 +466,22 @@ export default function App() {
             )}
           </div>
 
-          <div className="h-56 border-t border-slate-800 bg-slate-900/70 flex flex-col">
-            <div className="px-4 py-2 border-b border-slate-800 flex items-center gap-4 text-xs">
+          <div className="h-60 border-t border-slate-800 bg-[#111722] flex flex-col">
+            <div className="px-4 py-2 border-b border-slate-800 flex items-center gap-5 text-xs">
               <button
                 type="button"
                 onClick={() => setActiveTab("runs")}
                 className={`font-medium ${
-                  activeTab === "runs" ? "text-indigo-400" : "text-slate-400"
+                  activeTab === "runs" ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                Live Run Logs ({logs.length})
+                Causal &amp; Output View ({logs.length})
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab("grid")}
                 className={`font-medium ${
-                  activeTab === "grid" ? "text-indigo-400" : "text-slate-400"
+                  activeTab === "grid" ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
                 }`}
               >
                 Airflow Run Grid
@@ -485,37 +490,16 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab("spec")}
                 className={`font-medium ${
-                  activeTab === "spec" ? "text-indigo-400" : "text-slate-400"
+                  activeTab === "spec" ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                Compiled Open Agentic Spec (.json)
+                Open Agentic Spec (.json)
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 text-xs">
+            <div className="flex-1 overflow-y-auto p-3.5 text-xs">
               {activeTab === "runs" ? (
-                logs.length === 0 ? (
-                  <p className="text-slate-500">
-                    Click &ldquo;Run in Browser&rdquo; to execute the DAG client-side.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {logs.map((log) => (
-                      <div
-                        key={log.nodeId}
-                        className="rounded border border-slate-800 bg-slate-950/70 p-2.5"
-                      >
-                        <div className="flex items-center justify-between font-mono text-[11px]">
-                          <span className="text-slate-200 font-semibold">{log.label}</span>
-                          <span className="text-emerald-400">
-                            {log.status} · {log.durationMs}ms
-                          </span>
-                        </div>
-                        <p className="text-slate-300 mt-1 whitespace-pre-wrap">{log.output}</p>
-                      </div>
-                    ))}
-                  </div>
-                )
+                <CausalSummaryView logs={logs} isRunning={isRunning} />
               ) : activeTab === "grid" ? (
                 <AirflowRunGrid
                   dagId={activeDag.id}
@@ -533,7 +517,7 @@ export default function App() {
                             : "bg-rose-950/70 text-rose-300 border-rose-700"
                         }`}
                       >
-                        {validation.valid ? "SPEC VALID" : `INVALID (${validation.errors.length})`}
+                        {validation.valid ? "Spec Valid" : `Invalid (${validation.errors.length})`}
                       </span>
                       {validation.errors.map((err, i) => (
                         <span key={i} className="text-rose-400 text-[11px]">
@@ -550,7 +534,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => downloadJson("agent-manifest.json", compiled.manifest)}
-                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 font-mono text-[11px]"
+                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 font-mono text-[11px]"
                       >
                         Download agent-manifest.json
                       </button>
@@ -559,7 +543,7 @@ export default function App() {
                         onClick={() =>
                           downloadJson(`${activeDag.id}.network.json`, compiled.network)
                         }
-                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 font-mono text-[11px]"
+                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 font-mono text-[11px]"
                       >
                         Download {activeDag.id}.network.json
                       </button>

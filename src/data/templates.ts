@@ -1,12 +1,18 @@
 import type { AgentDagSpec } from "../types/dag";
 import { layoutDagNodes } from "../utils/layoutDag";
 
-const RAW_TEMPLATES: AgentDagSpec[] = [
+export interface TemplatePreset extends AgentDagSpec {
+  sampleInput: string;
+}
+
+const RAW_TEMPLATES: TemplatePreset[] = [
   {
     id: "causal-watcher",
-    name: "Live Event & Causal Market Tracker",
+    name: "Market & Event Causal Watcher",
     description:
-      "Tracks public events, computes 1st & 2nd-order impacts, and updates predictions in the browser.",
+      "Tracks public news/events, analyzes 1st & 2nd-order consequences, and updates predictions in-browser.",
+    sampleInput:
+      "New semiconductor export restrictions announced; assess 1st and 2nd-order impact on NVDA, TSMC, and cloud GPU pricing.",
     nodes: [
       {
         id: "event_intake",
@@ -16,7 +22,7 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
           label: "Public Event Intake",
           kind: "trigger",
           instructions:
-            "Gather the latest public news, geopolitical events, or price signals for the user's target topic.",
+            "Extract key facts, entities, and affected sectors from the incoming news or market event.",
           status: "idle",
         },
       },
@@ -28,7 +34,7 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
           label: "1st-Order Impact Agent",
           kind: "causal_agent",
           instructions:
-            "Analyze immediate 1st-order consequences on the target stock, flight route, or rent market.",
+            "Analyze immediate 1st-order consequences on directly exposed stocks, commodities, or prices.",
           status: "idle",
         },
       },
@@ -52,7 +58,7 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
           label: "Causal Prediction Summary",
           kind: "output",
           instructions:
-            "Synthesize confidence score, direction (bullish/bearish/neutral), and key drivers for the dashboard.",
+            "Synthesize directional outlook (bullish/bearish/neutral), confidence, and top 3 actionable takeaways.",
           status: "idle",
         },
       },
@@ -68,6 +74,8 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
     name: "ResourceOS Coordinator",
     description:
       "Discovers and coordinates independent agentic resource-provider websites via their agent-manifest.json.",
+    sampleInput:
+      "Need a 3D printer, CNC machine, and GPU workstation for a 5-day robotics prototype under $1,200 total.",
     nodes: [
       {
         id: "requirement_parser",
@@ -77,7 +85,7 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
           label: "Requirement Parser",
           kind: "causal_agent",
           instructions:
-            "Convert the user's natural-language request into required equipment, budget, and schedule constraints.",
+            "Convert the natural-language request into structured equipment specs, budget, and schedule constraints.",
           status: "idle",
         },
       },
@@ -102,7 +110,7 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
           label: "Human Approval Gate",
           kind: "gate",
           instructions:
-            "Verify budget and policy compatibility before confirming any reservation.",
+            "Verify budget, location, and policy compatibility before confirming any reservation.",
           status: "idle",
         },
       },
@@ -114,7 +122,7 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
           label: "Consolidated Proposal",
           kind: "output",
           instructions:
-            "Produce a ranked reservation plan across matching providers.",
+            "Rank compatible providers and present a consolidated reservation schedule for approval.",
           status: "idle",
         },
       },
@@ -125,9 +133,59 @@ const RAW_TEMPLATES: AgentDagSpec[] = [
       { id: "r3", source: "approval_gate", target: "proposal_builder", label: "approved" },
     ],
   },
+  {
+    id: "price-tracker",
+    name: "Flight & Rent Price Watcher",
+    description:
+      "Monitors route fares or neighborhood rent trends and flags optimal booking or lease windows.",
+    sampleInput:
+      "Track round-trip flights BLR -> SFO in March and 1BR rent trends in Austin TX; alert on >10% drops.",
+    nodes: [
+      {
+        id: "signal_fetch",
+        type: "data_fetch",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "Price & Listing Intake",
+          kind: "data_fetch",
+          instructions:
+            "Normalize incoming fare quotes or neighborhood rent listings into comparable price points.",
+          status: "idle",
+        },
+      },
+      {
+        id: "trend_analyzer",
+        type: "causal_agent",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "Trend & Seasonality Agent",
+          kind: "causal_agent",
+          instructions:
+            "Compare current prices against seasonal baselines and identify demand drivers.",
+          status: "idle",
+        },
+      },
+      {
+        id: "alert_summary",
+        type: "output",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "Buy / Wait Recommendation",
+          kind: "output",
+          instructions:
+            "Output a clear buy/wait recommendation, target price threshold, and risk notes.",
+          status: "idle",
+        },
+      },
+    ],
+    edges: [
+      { id: "p1", source: "signal_fetch", target: "trend_analyzer", label: "quotes" },
+      { id: "p2", source: "trend_analyzer", target: "alert_summary", label: "signal" },
+    ],
+  },
 ];
 
-export const DAG_TEMPLATES: AgentDagSpec[] = RAW_TEMPLATES.map((tpl) => ({
+export const DAG_TEMPLATES: TemplatePreset[] = RAW_TEMPLATES.map((tpl) => ({
   ...tpl,
   nodes: layoutDagNodes(tpl.nodes, tpl.edges),
 }));
