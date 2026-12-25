@@ -1,0 +1,32 @@
+{
+  "id": "causal-watcher",
+  "name": "Live Event & Causal Market Tracker",
+  "description": "Tracks public events and analyzes 1st and 2nd order impacts in the browser.",
+  "front_agent": "event_intake",
+  "agents": {
+    "event_intake": {
+      "kind": "trigger",
+      "instructions": "Collect public news, macro events, or price feeds for the target topic.",
+      "tools": ["first_order_analyzer"],
+      "downstream": ["first_order_analyzer"]
+    },
+    "first_order_analyzer": {
+      "kind": "causal_agent",
+      "instructions": "Identify immediate 1st-order consequences on target instruments or prices.",
+      "tools": ["second_order_analyzer"],
+      "downstream": ["second_order_analyzer"]
+    },
+    "second_order_analyzer": {
+      "kind": "causal_agent",
+      "instructions": "Infer 2nd-order supply-chain, sentiment, and regional ripple effects.",
+      "tools": ["dashboard_output"],
+      "downstream": ["dashboard_output"]
+    },
+    "dashboard_output": {
+      "kind": "output",
+      "instructions": "Update the causal DAG nodes and prediction summary.",
+      "tools": [],
+      "downstream": []
+    }
+  }
+}

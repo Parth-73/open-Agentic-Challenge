@@ -1,0 +1,23 @@
+{
+  "spec_version": "0.3-mvp",
+  "site_name": "Open Agentic DAG Studio",
+  "description": "Visual browser-native agentic DAG builder with Causal Market Tracker and ResourceOS templates.",
+  "runtime": "/runtime/browser-runtime.js",
+  "byok_supported": true,
+  "networks": [
+    {
+      "id": "causal-watcher",
+      "name": "Live Event & Causal Market Tracker",
+      "description": "Tracks public events, computes 1st and 2nd order consequences, and updates causal predictions in-browser.",
+      "network_file": "/networks/causal-watcher.network.json",
+      "front_agent": "event_intake"
+    },
+    {
+      "id": "resource-os",
+      "name": "ResourceOS Coordinator",
+      "description": "Discovers and coordinates independent agentic resource-provider websites via URL.",
+      "network_file": "/networks/resource-os.network.json",
+      "front_agent": "requirement_parser"
+    }
+  ]
+}
