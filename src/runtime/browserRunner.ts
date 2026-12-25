@@ -87,6 +87,20 @@ export async function executeDagInBrowser(
 
     try {
       let result = "";
+      if (node.data.kind === "data_fetch" && node.data.dataUrl) {
+        try {
+          const dataRes = await fetch(node.data.dataUrl);
+          if (dataRes.ok) {
+            const rawText = await dataRes.text();
+            result += `[Live Data from ${node.data.dataUrl}]:\n${rawText.slice(0, 1500)}\n\n`;
+          } else {
+            result += `[Data Fetch HTTP ${dataRes.status} from ${node.data.dataUrl}] `;
+          }
+        } catch {
+          result += `[Data Fetch blocked/failed for ${node.data.dataUrl}] `;
+        }
+      }
+
       if (node.data.kind === "peer_agentic_site" && node.data.peerManifestUrl) {
         try {
           const res = await fetch(node.data.peerManifestUrl);
@@ -102,7 +116,7 @@ export async function executeDagInBrowser(
       const llmOut = await callByokChat(
         byok,
         node.data.instructions ?? node.data.label,
-        combinedPrompt
+        result ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}` : combinedPrompt
       );
       result += llmOut;
 

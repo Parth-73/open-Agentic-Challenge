@@ -13,7 +13,7 @@ import {
   type Node,
   type NodeChange,
 } from "@xyflow/react";
-import { ArrowDownUp, LayoutGrid, Map as MapIcon, Plus, RotateCcw } from "lucide-react";
+import { ArrowDownUp, LayoutGrid, Map as MapIcon, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import { AgentNodeCard } from "./AgentNodeCard";
 import { NodeInspectorPanel } from "./NodeInspectorPanel";
 import { Button } from "./ui/button";
@@ -37,6 +37,8 @@ interface DagCanvasProps {
   runInput: string;
   selectedNode: AgentDagNode | null;
   layoutDir: "LR" | "TB";
+  canUndo: boolean;
+  canRedo: boolean;
   onRunInputChange: (val: string) => void;
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
@@ -47,6 +49,8 @@ interface DagCanvasProps {
   onAutoLayout: () => void;
   onToggleLayoutDir: () => void;
   onResetStatus: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
   onUpdateNode: (updated: AgentDagNode) => void;
   onDeleteNode: (nodeId: string) => void;
 }
@@ -58,6 +62,8 @@ function DagCanvasInner({
   runInput,
   selectedNode,
   layoutDir,
+  canUndo,
+  canRedo,
   onRunInputChange,
   onNodesChange,
   onEdgesChange,
@@ -68,6 +74,8 @@ function DagCanvasInner({
   onAutoLayout,
   onToggleLayoutDir,
   onResetStatus,
+  onUndo,
+  onRedo,
   onUpdateNode,
   onDeleteNode,
 }: DagCanvasProps) {
@@ -137,6 +145,24 @@ function DagCanvasInner({
               />
             )}
             <Panel position="top-right" className="flex flex-wrap gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="Redo (Ctrl+Shift+Z)"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </Button>
               <Button variant="secondary" size="sm" onClick={() => onAddNode()}>
                 <Plus className="w-3.5 h-3.5 text-lime-400" />
                 Add Node

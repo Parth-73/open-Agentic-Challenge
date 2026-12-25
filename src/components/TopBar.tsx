@@ -1,4 +1,4 @@
-import { Download, KeyRound, Play, ExternalLink } from "lucide-react";
+import { Download, KeyRound, Play, ExternalLink, Radio } from "lucide-react";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { PROVIDER_DEFAULTS, type ByokConfig } from "../runtime/byok";
@@ -6,6 +6,8 @@ import { PROVIDER_DEFAULTS, type ByokConfig } from "../runtime/byok";
 interface TopBarProps {
   byok: ByokConfig;
   isRunning: boolean;
+  watchMode: boolean;
+  onToggleWatch: () => void;
   onExportBundle: () => void;
   onOpenByok: () => void;
   onRun: () => void;
@@ -14,6 +16,8 @@ interface TopBarProps {
 export function TopBar({
   byok,
   isRunning,
+  watchMode,
+  onToggleWatch,
   onExportBundle,
   onOpenByok,
   onRun,
@@ -51,6 +55,14 @@ export function TopBar({
         <Button variant="purple" onClick={onOpenByok}>
           <KeyRound className="w-3.5 h-3.5" />
           BYOK Keys
+        </Button>
+        <Button
+          variant={watchMode ? "destructive" : "secondary"}
+          onClick={onToggleWatch}
+          title="Auto-run every 30s while tab is open"
+        >
+          <Radio className={`w-3.5 h-3.5 ${watchMode ? "animate-pulse" : ""}`} />
+          {watchMode ? "Watching (30s)" : "Watch 30s"}
         </Button>
         <Button disabled={isRunning} onClick={onRun}>
           <Play className="w-3.5 h-3.5" />

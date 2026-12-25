@@ -29,6 +29,7 @@ import {
 } from "./runtime/browserRunner";
 import type { AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from "./types/dag";
 import { layoutDagNodes } from "./utils/layoutDag";
+import { buildStandaloneHtml } from "./utils/exportStandaloneHtml";
 
 const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
 
@@ -58,6 +59,58 @@ export default function App() {
   const [runHistory, setRunHistory] = useState<DagRunRecord[]>(() => loadRunHistory());
   const [activeTab, setActiveTab] = useState<"runs" | "grid" | "spec">("runs");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [watchMode, setWatchMode] = useState(false);
+  const [undoStack, setUndoStack] = useState<AgentDagSpec[]>([]);
+  const [redoStack, setRedoStack] = useState<AgentDagSpec[]>([]);
+
+  const commitDag = useCallback((updater: (prev: AgentDagSpec) => AgentDagSpec) => {
+    setActiveDag((prev) => {
+      const next = updater(prev);
+      setUndoStack((u) => [...u.slice(-19), prev]);
+      setRedoStack([]);
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((u) => {
+      if (u.length === 0) return u;
+      const previous = u[u.length - 1];
+      setActiveDag((curr) => {
+        setRedoStack((r) => [...r, curr]);
+        return previous;
+      });
+      return u.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((r) => {
+      if (r.length === 0) return r;
+      const next = r[r.length - 1];
+      setActiveDag((curr) => {
+        setUndoStack((u) => [...u, curr]);
+        return next;
+      });
+      return r.slice(0, -1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+        } else {
+          e.preventDefault();
+          handleUndo();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   useEffect(() => {
     try {
@@ -228,7 +281,7 @@ export default function App() {
           ...(kind === "peer_agentic_site" ? { peerManifestUrl: "/agent-manifest.json" } : {}),
         },
       };
-      setActiveDag((prev) => ({
+      commitDag((prev) => ({
         ...prev,
         nodes: position
           ? [...prev.nodes, newNode]
@@ -236,7 +289,7 @@ export default function App() {
       }));
       setSelectedNodeId(id);
     },
-    [layoutDir]
+    [layoutDir, commitDag]
   );
 
   const handleDuplicateNode = (node: AgentDagNode) => {
@@ -247,7 +300,7 @@ export default function App() {
       position: { x: node.position.x + 40, y: node.position.y + 40 },
       data: { ...node.data, label: `${node.data.label} (Copy)`, status: "idle" },
     };
-    setActiveDag((prev) => ({ ...prev, nodes: [...prev.nodes, copy] }));
+    commitDag((prev) => ({ ...prev, nodes: [...prev.nodes, copy] }));
     setSelectedNodeId(id);
   };
 
@@ -324,7 +377,7 @@ export default function App() {
     }
   };
 
-  const handleRun = async () => {
+  const handleRun = useCallback(async () => {
     setIsRunning(true);
     setLogs([]);
     setActiveTab("runs");
@@ -356,10 +409,20 @@ export default function App() {
     } finally {
       setIsRunning(false);
     }
-  };
+  }, [activeDag, runInput, byok]);
 
-  const downloadJson = (filename: string, payload: unknown) => {
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  useEffect(() => {
+    if (!watchMode) return;
+    const timer = window.setInterval(() => {
+      if (!isRunning) {
+        void handleRun();
+      }
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [watchMode, isRunning, handleRun]);
+
+  const downloadFile = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -368,11 +431,22 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const downloadJson = (filename: string, payload: unknown) => {
+    downloadFile(filename, JSON.stringify(payload, null, 2), "application/json");
+  };
+
+  const handleDownloadHtml = () => {
+    const html = buildStandaloneHtml(compiled.manifest, compiled.network);
+    downloadFile(`${activeDag.id}.index.html`, html, "text/html");
+  };
+
   return (
     <div className="h-screen flex flex-col bg-[#121215] text-zinc-100">
       <TopBar
         byok={byok}
         isRunning={isRunning}
+        watchMode={watchMode}
+        onToggleWatch={() => setWatchMode((w) => !w)}
         onExportBundle={() => downloadJson(`${activeDag.id}.agentic-bundle.json`, compiled)}
         onOpenByok={() => setShowByok(true)}
         onRun={handleRun}
@@ -397,6 +471,8 @@ export default function App() {
             runInput={runInput}
             selectedNode={selectedNode}
             layoutDir={layoutDir}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
             onRunInputChange={setRunInput}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
@@ -407,14 +483,16 @@ export default function App() {
             onAutoLayout={handleAutoLayout}
             onToggleLayoutDir={handleToggleLayoutDir}
             onResetStatus={handleResetStatus}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
             onUpdateNode={(updated) =>
-              setActiveDag((prev) => ({
+              commitDag((prev) => ({
                 ...prev,
                 nodes: prev.nodes.map((n) => (n.id === updated.id ? updated : n)),
               }))
             }
             onDeleteNode={(nodeId) => {
-              setActiveDag((prev) => ({
+              commitDag((prev) => ({
                 ...prev,
                 nodes: prev.nodes.filter((n) => n.id !== nodeId),
                 edges: prev.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
@@ -434,6 +512,7 @@ export default function App() {
             activeTab={activeTab}
             onTabChange={setActiveTab}
             onDownloadJson={downloadJson}
+            onDownloadHtml={handleDownloadHtml}
           />
         </section>
       </div>

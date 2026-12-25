@@ -23,6 +23,7 @@ interface BottomDockProps {
   activeTab: "runs" | "grid" | "spec";
   onTabChange: (tab: "runs" | "grid" | "spec") => void;
   onDownloadJson: (filename: string, payload: unknown) => void;
+  onDownloadHtml: () => void;
 }
 
 export function BottomDock({
@@ -36,6 +37,7 @@ export function BottomDock({
   activeTab,
   onTabChange,
   onDownloadJson,
+  onDownloadHtml,
 }: BottomDockProps) {
   const [heightPx, setHeightPx] = useState(224);
   const dragStartY = useRef<number | null>(null);
@@ -158,6 +160,14 @@ export function BottomDock({
                   onClick={() => onDownloadJson(`${dagId}.network.json`, compiled.network)}
                 >
                   Download {dagId}.network.json
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="font-mono"
+                  onClick={onDownloadHtml}
+                >
+                  Export index.html
                 </Button>
               </div>
             </div>

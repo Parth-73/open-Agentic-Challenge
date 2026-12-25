@@ -81,6 +81,43 @@ export function NodeInspectorPanel({
         />
       </div>
 
+      {node.data.kind === "data_fetch" && (
+        <div className="space-y-1.5">
+          <label className="block text-zinc-300 font-medium">Live Data URL (JSON/Text)</label>
+          <Input
+            value={node.data.dataUrl ?? ""}
+            onChange={(e) => updateData({ dataUrl: e.target.value })}
+            placeholder="https://api.coingecko.com/api/v3/..."
+            className="font-mono"
+          />
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                updateData({
+                  dataUrl:
+                    "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd",
+                })
+              }
+              className="px-1.5 py-0.5 rounded-sm bg-zinc-800 hover:bg-zinc-700 text-[10px] text-cyan-300 cursor-pointer"
+            >
+              CoinGecko BTC/ETH
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateData({
+                  dataUrl: "https://hacker-news.firebaseio.com/v0/topstories.json",
+                })
+              }
+              className="px-1.5 py-0.5 rounded-sm bg-zinc-800 hover:bg-zinc-700 text-[10px] text-cyan-300 cursor-pointer"
+            >
+              HackerNews IDs
+            </button>
+          </div>
+        </div>
+      )}
+
       {node.data.kind === "peer_agentic_site" && (
         <div>
           <label className="block text-zinc-300 font-medium mb-1">Peer Manifest URL</label>

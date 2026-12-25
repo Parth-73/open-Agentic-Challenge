@@ -14,6 +14,7 @@ export interface AgentDagNodeData {
   kind: AgentNodeKind;
   instructions?: string;
   peerManifestUrl?: string;
+  dataUrl?: string;
   status: NodeRunStatus;
   lastOutput?: string;
 }
