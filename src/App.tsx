@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   addEdge,
   applyEdgeChanges,
@@ -10,7 +10,11 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { DAG_TEMPLATES, type TemplatePreset } from "./data/templates";
-import { compileDagToAgenticSpec, validateDagSpec } from "./compiler/specCompiler";
+import {
+  compileDagToAgenticSpec,
+  validateDagSpec,
+  type CompiledNetworkJson,
+} from "./compiler/specCompiler";
 import { TopBar } from "./components/TopBar";
 import { SidebarControls } from "./components/SidebarControls";
 import { DagCanvas } from "./components/DagCanvas";
@@ -23,12 +27,28 @@ import {
   generateDagFromPrompt,
   type NodeRunLog,
 } from "./runtime/browserRunner";
-import type { AgentDagSpec, NodeRunStatus } from "./types/dag";
+import type { AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from "./types/dag";
 import { layoutDagNodes } from "./utils/layoutDag";
 
+const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
+
+function loadInitialDag(): AgentDagSpec {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AgentDagSpec;
+      if (parsed?.nodes?.length) return parsed;
+    }
+  } catch {
+    // Ignore malformed workspace cache
+  }
+  return DAG_TEMPLATES[0];
+}
+
 export default function App() {
-  const [activeDag, setActiveDag] = useState<AgentDagSpec>(DAG_TEMPLATES[0]);
-  const [dagKey, setDagKey] = useState(DAG_TEMPLATES[0].id);
+  const [activeDag, setActiveDag] = useState<AgentDagSpec>(loadInitialDag);
+  const [dagKey, setDagKey] = useState(() => activeDag.id);
+  const [layoutDir, setLayoutDir] = useState<"LR" | "TB">("LR");
   const [runInput, setRunInput] = useState(DAG_TEMPLATES[0].sampleInput);
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig());
   const [showByok, setShowByok] = useState(false);
@@ -38,6 +58,14 @@ export default function App() {
   const [runHistory, setRunHistory] = useState<DagRunRecord[]>(() => loadRunHistory());
   const [activeTab, setActiveTab] = useState<"runs" | "grid" | "spec">("runs");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(activeDag));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [activeDag]);
 
   const selectedNode = useMemo(
     () => activeDag.nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -126,7 +154,10 @@ export default function App() {
   }, []);
 
   const handleSelectTemplate = (tpl: TemplatePreset) => {
-    setActiveDag(tpl);
+    setActiveDag({
+      ...tpl,
+      nodes: layoutDagNodes(tpl.nodes, tpl.edges, layoutDir),
+    });
     setDagKey(`${tpl.id}_${Date.now()}`);
     setRunInput(tpl.sampleInput);
     setSelectedNodeId(null);
@@ -137,7 +168,10 @@ export default function App() {
     setIsGenerating(true);
     try {
       const next = await generateDagFromPrompt(promptText, byok);
-      setActiveDag(next);
+      setActiveDag({
+        ...next,
+        nodes: layoutDagNodes(next.nodes, next.edges, layoutDir),
+      });
       setDagKey(`gen_${Date.now()}`);
       setRunInput(promptText);
       setSelectedNodeId(null);
@@ -148,17 +182,17 @@ export default function App() {
   };
 
   const handleAddPeerSite = (url: string) => {
-    const id = `peer_${activeDag.nodes.length + 1}`;
-    const newNode = {
+    const id = `peer_${Date.now().toString().slice(-4)}`;
+    const newNode: AgentDagNode = {
       id,
-      type: "peer_agentic_site" as const,
+      type: "peer_agentic_site",
       position: { x: 0, y: 0 },
       data: {
         label: "Imported Peer Site",
-        kind: "peer_agentic_site" as const,
+        kind: "peer_agentic_site",
         peerManifestUrl: url,
         instructions: `Query peer agentic site at ${url}`,
-        status: "idle" as const,
+        status: "idle",
       },
     };
     const lastNode = activeDag.nodes[activeDag.nodes.length - 1];
@@ -169,36 +203,125 @@ export default function App() {
 
     setActiveDag({
       ...activeDag,
-      nodes: layoutDagNodes(nextNodes, nextEdges),
+      nodes: layoutDagNodes(nextNodes, nextEdges, layoutDir),
       edges: nextEdges,
     });
+    setSelectedNodeId(id);
   };
 
-  const handleAddNode = () => {
-    const id = `agent_${Date.now().toString().slice(-4)}`;
-    const newNode = {
+  const handleAddNode = useCallback(
+    (
+      kind: AgentNodeKind = "causal_agent",
+      label = "New Agent Node",
+      position?: { x: number; y: number }
+    ) => {
+      const id = `${kind}_${Date.now().toString().slice(-4)}`;
+      const newNode: AgentDagNode = {
+        id,
+        type: kind,
+        position: position ?? { x: 120, y: 120 },
+        data: {
+          label,
+          kind,
+          instructions: `Configure ${label} instructions.`,
+          status: "idle",
+          ...(kind === "peer_agentic_site" ? { peerManifestUrl: "/agent-manifest.json" } : {}),
+        },
+      };
+      setActiveDag((prev) => ({
+        ...prev,
+        nodes: position
+          ? [...prev.nodes, newNode]
+          : layoutDagNodes([...prev.nodes, newNode], prev.edges, layoutDir),
+      }));
+      setSelectedNodeId(id);
+    },
+    [layoutDir]
+  );
+
+  const handleDuplicateNode = (node: AgentDagNode) => {
+    const id = `${node.data.kind}_${Date.now().toString().slice(-4)}`;
+    const copy: AgentDagNode = {
+      ...node,
       id,
-      type: "causal_agent" as const,
-      position: { x: 80, y: 80 },
-      data: {
-        label: "New Agent Node",
-        kind: "causal_agent" as const,
-        instructions: "Describe what this agent should analyze or do.",
-        status: "idle" as const,
-      },
+      position: { x: node.position.x + 40, y: node.position.y + 40 },
+      data: { ...node.data, label: `${node.data.label} (Copy)`, status: "idle" },
     };
-    setActiveDag((prev) => ({
-      ...prev,
-      nodes: layoutDagNodes([...prev.nodes, newNode], prev.edges),
-    }));
+    setActiveDag((prev) => ({ ...prev, nodes: [...prev.nodes, copy] }));
     setSelectedNodeId(id);
   };
 
   const handleAutoLayout = () => {
     setActiveDag((prev) => ({
       ...prev,
-      nodes: layoutDagNodes(prev.nodes, prev.edges),
+      nodes: layoutDagNodes(prev.nodes, prev.edges, layoutDir),
     }));
+  };
+
+  const handleToggleLayoutDir = () => {
+    const nextDir = layoutDir === "LR" ? "TB" : "LR";
+    setLayoutDir(nextDir);
+    setActiveDag((prev) => ({
+      ...prev,
+      nodes: layoutDagNodes(prev.nodes, prev.edges, nextDir),
+    }));
+  };
+
+  const handleResetStatus = () => {
+    setActiveDag((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n) => ({
+        ...n,
+        data: { ...n.data, status: "idle", lastOutput: undefined },
+      })),
+    }));
+    setLogs([]);
+  };
+
+  const handleImportBundle = (jsonText: string) => {
+    try {
+      const parsed = JSON.parse(jsonText) as
+        | CompiledNetworkJson
+        | { network?: CompiledNetworkJson };
+      const net = "network" in parsed && parsed.network ? parsed.network : (parsed as CompiledNetworkJson);
+      if (!net?.agents) return;
+
+      const nodes: AgentDagNode[] = Object.entries(net.agents).map(([id, agent]) => {
+        const kind = (agent.kind as AgentNodeKind) || "causal_agent";
+        return {
+          id,
+          type: kind,
+          position: { x: 0, y: 0 },
+          data: {
+            label: id.replace(/_/g, " "),
+            kind,
+            instructions: agent.instructions,
+            peerManifestUrl: agent.peer_manifest_url,
+            status: "idle",
+          },
+        };
+      });
+      const edges = Object.entries(net.agents).flatMap(([source, agent]) =>
+        (agent.downstream ?? []).map((target, idx) => ({
+          id: `imp_${source}_${target}_${idx}`,
+          source,
+          target,
+        }))
+      );
+
+      setActiveDag({
+        id: net.id || `imported_${Date.now()}`,
+        name: net.name || "Imported Network",
+        description: net.description || "Imported from Open Agentic Web JSON",
+        nodes: layoutDagNodes(nodes, edges, layoutDir),
+        edges,
+      });
+      setDagKey(`imp_${Date.now()}`);
+      setSelectedNodeId(null);
+      setLogs([]);
+    } catch {
+      // Ignore invalid JSON imports
+    }
   };
 
   const handleRun = async () => {
@@ -263,6 +386,7 @@ export default function App() {
           onSelectTemplate={handleSelectTemplate}
           onGenerateDag={handleGenerateDag}
           onAddPeerSite={handleAddPeerSite}
+          onImportBundle={handleImportBundle}
         />
 
         <section className="lg:col-span-9 flex flex-col min-h-0">
@@ -272,13 +396,17 @@ export default function App() {
             flowEdges={flowEdges}
             runInput={runInput}
             selectedNode={selectedNode}
+            layoutDir={layoutDir}
             onRunInputChange={setRunInput}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onSelectNode={setSelectedNodeId}
             onAddNode={handleAddNode}
+            onDuplicateNode={handleDuplicateNode}
             onAutoLayout={handleAutoLayout}
+            onToggleLayoutDir={handleToggleLayoutDir}
+            onResetStatus={handleResetStatus}
             onUpdateNode={(updated) =>
               setActiveDag((prev) => ({
                 ...prev,

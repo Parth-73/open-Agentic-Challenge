@@ -1,3 +1,4 @@
+import { Copy } from "lucide-react";
 import type { AgentDagNode, AgentNodeKind } from "../types/dag";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -6,6 +7,7 @@ import { Textarea } from "./ui/textarea";
 interface NodeInspectorPanelProps {
   node: AgentDagNode;
   onChange: (updated: AgentDagNode) => void;
+  onDuplicate: (node: AgentDagNode) => void;
   onDelete: (nodeId: string) => void;
   onClose: () => void;
 }
@@ -23,6 +25,7 @@ const NODE_KINDS: AgentNodeKind[] = [
 export function NodeInspectorPanel({
   node,
   onChange,
+  onDuplicate,
   onDelete,
   onClose,
 }: NodeInspectorPanelProps) {
@@ -36,7 +39,7 @@ export function NodeInspectorPanel({
   };
 
   return (
-    <div className="w-72 border-l-2 border-zinc-700 bg-[#1A1A1E] p-4 flex flex-col gap-3 overflow-y-auto text-xs">
+    <div className="w-72 border-l-2 border-zinc-700 bg-[#18181b] p-4 flex flex-col gap-3 overflow-y-auto text-xs">
       <div className="flex items-center justify-between">
         <h3 className="font-bold text-zinc-100">Edit Node</h3>
         <Button variant="ghost" size="sm" onClick={onClose}>
@@ -99,13 +102,15 @@ export function NodeInspectorPanel({
         </div>
       )}
 
-      <Button
-        variant="destructive"
-        className="mt-auto"
-        onClick={() => onDelete(node.id)}
-      >
-        Delete Node
-      </Button>
+      <div className="mt-auto grid grid-cols-2 gap-2 pt-2">
+        <Button variant="secondary" onClick={() => onDuplicate(node)}>
+          <Copy className="w-3.5 h-3.5" />
+          Duplicate
+        </Button>
+        <Button variant="destructive" onClick={() => onDelete(node.id)}>
+          Delete
+        </Button>
+      </div>
     </div>
   );
 }

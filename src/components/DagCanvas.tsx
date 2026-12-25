@@ -1,22 +1,24 @@
-import { useState } from "react";
+import { useCallback, useState, type DragEvent } from "react";
 import {
   Background,
   Controls,
   MiniMap,
   Panel,
   ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
   type Connection,
   type Edge,
   type EdgeChange,
   type Node,
   type NodeChange,
 } from "@xyflow/react";
-import { LayoutGrid, Map as MapIcon, Plus } from "lucide-react";
+import { ArrowDownUp, LayoutGrid, Map as MapIcon, Plus, RotateCcw } from "lucide-react";
 import { AgentNodeCard } from "./AgentNodeCard";
 import { NodeInspectorPanel } from "./NodeInspectorPanel";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import type { AgentDagNode } from "../types/dag";
+import type { AgentDagNode, AgentNodeKind } from "../types/dag";
 
 const NODE_TYPES = {
   trigger: AgentNodeCard,
@@ -34,38 +36,68 @@ interface DagCanvasProps {
   flowEdges: Edge[];
   runInput: string;
   selectedNode: AgentDagNode | null;
+  layoutDir: "LR" | "TB";
   onRunInputChange: (val: string) => void;
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
   onConnect: (connection: Connection) => void;
   onSelectNode: (nodeId: string | null) => void;
-  onAddNode: () => void;
+  onAddNode: (kind?: AgentNodeKind, label?: string, position?: { x: number; y: number }) => void;
+  onDuplicateNode: (node: AgentDagNode) => void;
   onAutoLayout: () => void;
+  onToggleLayoutDir: () => void;
+  onResetStatus: () => void;
   onUpdateNode: (updated: AgentDagNode) => void;
   onDeleteNode: (nodeId: string) => void;
 }
 
-export function DagCanvas({
+function DagCanvasInner({
   dagKey,
   flowNodes,
   flowEdges,
   runInput,
   selectedNode,
+  layoutDir,
   onRunInputChange,
   onNodesChange,
   onEdgesChange,
   onConnect,
   onSelectNode,
   onAddNode,
+  onDuplicateNode,
   onAutoLayout,
+  onToggleLayoutDir,
+  onResetStatus,
   onUpdateNode,
   onDeleteNode,
 }: DagCanvasProps) {
   const [showMiniMap, setShowMiniMap] = useState(false);
+  const { screenToFlowPosition } = useReactFlow();
+
+  const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const kind = event.dataTransfer.getData("application/agent-node-kind") as AgentNodeKind;
+      const label = event.dataTransfer.getData("application/agent-node-label");
+      if (!kind) return;
+
+      const position = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      });
+      onAddNode(kind, label || undefined, position);
+    },
+    [screenToFlowPosition, onAddNode]
+  );
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="px-4 py-2 border-b-2 border-zinc-700 bg-[#16161a] flex items-center gap-3">
+      <div className="px-4 py-2 border-b-2 border-zinc-700 bg-[#18181b] flex items-center gap-3">
         <span className="text-[11px] font-semibold text-lime-400 shrink-0">Run Input</span>
         <Input
           value={runInput}
@@ -75,8 +107,8 @@ export function DagCanvas({
         />
       </div>
 
-      <div className="flex-1 min-h-[280px] flex min-w-0 bg-[#121215]">
-        <div className="flex-1 min-w-0">
+      <div className="flex-1 min-h-[240px] flex min-w-0 bg-[#121215]">
+        <div className="flex-1 min-w-0" onDragOver={handleDragOver} onDrop={handleDrop}>
           <ReactFlow
             key={dagKey}
             nodes={flowNodes}
@@ -87,11 +119,14 @@ export function DagCanvas({
             onConnect={onConnect}
             onNodeClick={(_, node) => onSelectNode(node.id)}
             onPaneClick={() => onSelectNode(null)}
+            snapToGrid
+            snapGrid={[16, 16]}
+            deleteKeyCode={["Backspace", "Delete"]}
             fitView
             fitViewOptions={{ padding: 0.28 }}
             colorMode="dark"
           >
-            <Background gap={22} color="#27272a" />
+            <Background gap={16} color="#27272a" />
             <Controls position="bottom-left" />
             {showMiniMap && (
               <MiniMap
@@ -101,14 +136,31 @@ export function DagCanvas({
                 maskColor="rgba(18, 18, 21, 0.8)"
               />
             )}
-            <Panel position="top-right" className="flex gap-1.5">
-              <Button variant="secondary" size="sm" onClick={onAddNode}>
+            <Panel position="top-right" className="flex flex-wrap gap-1.5">
+              <Button variant="secondary" size="sm" onClick={() => onAddNode()}>
                 <Plus className="w-3.5 h-3.5 text-lime-400" />
                 Add Node
               </Button>
               <Button variant="secondary" size="sm" onClick={onAutoLayout}>
                 <LayoutGrid className="w-3.5 h-3.5 text-purple-400" />
                 Auto-Layout
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onToggleLayoutDir}
+                title="Switch Horizontal / Vertical layout"
+              >
+                <ArrowDownUp className="w-3.5 h-3.5 text-fuchsia-400" />
+                {layoutDir}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onResetStatus}
+                title="Reset node run statuses"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-zinc-300" />
               </Button>
               <Button
                 variant={showMiniMap ? "purple" : "secondary"}
@@ -126,11 +178,20 @@ export function DagCanvas({
           <NodeInspectorPanel
             node={selectedNode}
             onChange={onUpdateNode}
+            onDuplicate={onDuplicateNode}
             onDelete={onDeleteNode}
             onClose={() => onSelectNode(null)}
           />
         )}
       </div>
     </div>
+  );
+}
+
+export function DagCanvas(props: DagCanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <DagCanvasInner {...props} />
+    </ReactFlowProvider>
   );
 }

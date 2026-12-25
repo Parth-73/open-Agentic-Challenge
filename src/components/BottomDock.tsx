@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { useRef, useState } from "react";
+import { ChevronDown, ChevronUp, GripHorizontal } from "lucide-react";
 import { CausalSummaryView } from "./CausalSummaryView";
 import { AirflowRunGrid, type DagRunRecord } from "./AirflowRunGrid";
 import { Badge } from "./ui/badge";
@@ -37,15 +37,44 @@ export function BottomDock({
   onTabChange,
   onDownloadJson,
 }: BottomDockProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [heightPx, setHeightPx] = useState(224);
+  const dragStartY = useRef<number | null>(null);
+  const dragStartH = useRef<number>(224);
+
+  const handleResizeStart = (e: React.MouseEvent) => {
+    dragStartY.current = e.clientY;
+    dragStartH.current = heightPx;
+
+    const onMove = (ev: MouseEvent) => {
+      if (dragStartY.current === null) return;
+      const delta = dragStartY.current - ev.clientY;
+      setHeightPx(Math.max(140, Math.min(480, dragStartH.current + delta)));
+    };
+    const onUp = () => {
+      dragStartY.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   return (
     <div
-      className={`border-t-2 border-zinc-700 bg-[#1A1A1E] flex flex-col transition-all ${
-        expanded ? "h-80" : "h-56"
-      }`}
+      style={{ height: `${heightPx}px` }}
+      className="border-t-2 border-zinc-700 bg-[#18181b] flex flex-col shrink-0"
     >
-      <div className="px-4 py-2 border-b-2 border-zinc-700 flex items-center justify-between gap-4">
+      {/* Draggable resize handle */}
+      <div
+        onMouseDown={handleResizeStart}
+        className="h-2 bg-[#121215] hover:bg-purple-600/50 cursor-row-resize flex items-center justify-center border-b border-zinc-800 transition-colors"
+        title="Drag to resize panel"
+      >
+        <GripHorizontal className="w-4 h-3 text-zinc-500" />
+      </div>
+
+      <div className="px-4 py-1.5 border-b border-zinc-700 flex items-center justify-between gap-4">
         <div className="flex items-center gap-5 text-xs">
           <button
             type="button"
@@ -79,10 +108,14 @@ export function BottomDock({
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => setExpanded((v) => !v)}
-          title={expanded ? "Collapse panel" : "Expand panel"}
+          onClick={() => setHeightPx((h) => (h > 260 ? 224 : 360))}
+          title={heightPx > 260 ? "Collapse panel" : "Expand panel"}
         >
-          {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          {heightPx > 260 ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5" />
+          )}
         </Button>
       </div>
 
