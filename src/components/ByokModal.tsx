@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { PROVIDER_DEFAULTS, type ByokConfig, type ByokProvider } from "../runtime/byok";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 
 interface ByokModalProps {
   config: ByokConfig;
@@ -21,28 +23,27 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+      <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#111722] p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-100">
-            BYOK LLM &amp; Router Settings (Stored Locally)
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-xs text-slate-400 hover:text-slate-200"
-          >
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">BYOK LLM &amp; Router Settings</h2>
+            <p className="text-[11px] text-slate-400">
+              Keys are stored strictly in your browser&apos;s localStorage.
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose}>
             Close
-          </button>
+          </Button>
         </div>
 
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block text-slate-400 mb-1">Provider</label>
+            <label className="block text-slate-300 mb-1">Provider</label>
             <select
               value={draft.provider}
               onChange={(e) => handleProviderChange(e.target.value as ByokProvider)}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-2 text-slate-100"
+              className="w-full h-8 rounded-md bg-[#0B0F14] border border-slate-700 px-2.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
             >
               {(Object.keys(PROVIDER_DEFAULTS) as ByokProvider[]).map((key) => (
                 <option key={key} value={key}>
@@ -55,53 +56,47 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
           {draft.provider !== "demo" && (
             <>
               <div>
-                <label className="block text-slate-400 mb-1">API Base URL</label>
-                <input
+                <label className="block text-slate-300 mb-1">API Base URL</label>
+                <Input
                   value={draft.baseUrl}
                   onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-2 font-mono text-slate-100"
+                  className="font-mono"
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Model</label>
-                <input
+                <label className="block text-slate-300 mb-1">Model</label>
+                <Input
                   value={draft.model}
                   onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-2 font-mono text-slate-100"
+                  className="font-mono"
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">API Key (localStorage only)</label>
-                <input
+                <label className="block text-slate-300 mb-1">API Key</label>
+                <Input
                   type="password"
                   value={draft.apiKey}
                   onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
                   placeholder="sk-..."
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-2 font-mono text-slate-100"
+                  className="font-mono"
                 />
               </div>
             </>
           )}
         </div>
 
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded text-xs bg-slate-800 hover:bg-slate-700"
-          >
+        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <Button variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={() => {
               onSave(draft);
               onClose();
             }}
-            className="px-3 py-1.5 rounded text-xs bg-indigo-600 hover:bg-indigo-500 font-medium"
           >
             Save Settings
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -1,1 +1,35 @@
 @import "tailwindcss";
+
+/* Clean dark-workbench styling for React Flow controls & minimap */
+.react-flow__controls {
+  background: #111722 !important;
+  border: 1px solid #1e293b !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+}
+
+.react-flow__controls-button {
+  background: #111722 !important;
+  border-bottom: 1px solid #1e293b !important;
+  color: #cbd5e1 !important;
+  fill: #cbd5e1 !important;
+}
+
+.react-flow__controls-button:hover {
+  background: #1e293b !important;
+  color: #f8fafc !important;
+}
+
+.react-flow__minimap {
+  background: #111722 !important;
+  border: 1px solid #1e293b !important;
+  border-radius: 8px !important;
+}
+
+.react-flow__attribution {
+  background: rgba(17, 23, 34, 0.75) !important;
+  color: #64748b !important;
+  font-size: 10px !important;
+  border-radius: 4px !important;
+}
