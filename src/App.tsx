@@ -1,89 +1,373 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  Background,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  type Edge,
+  type Node,
+} from "@xyflow/react";
+import { Play, Sparkles, KeyRound, Download, Globe } from "lucide-react";
+import { DAG_TEMPLATES } from "./data/templates";
+import { compileDagToAgenticSpec } from "./compiler/specCompiler";
+import { AgentNodeCard } from "./components/AgentNodeCard";
+import { ByokModal } from "./components/ByokModal";
+import {
+  loadByokConfig,
+  PROVIDER_DEFAULTS,
+  saveByokConfig,
+  type ByokConfig,
+} from "./runtime/byok";
+import {
+  executeDagInBrowser,
+  generateDagFromPrompt,
+  type NodeRunLog,
+} from "./runtime/browserRunner";
+import type { AgentDagSpec, NodeRunStatus } from "./types/dag";
+import { layoutDagNodes } from "./utils/layoutDag";
 
-const TEMPLATES = [
-  {
-    id: "causal-watcher",
-    title: "Live Event & Causal Market Tracker",
-    summary: "Tracks public events, computes 1st & 2nd order impacts, and updates predictions in-browser.",
-  },
-  {
-    id: "resource-os",
-    title: "ResourceOS Coordinator",
-    summary: "Discovers and coordinates independent agentic resource-provider websites via URL.",
-  },
-] as const;
+const NODE_TYPES = {
+  trigger: AgentNodeCard,
+  data_fetch: AgentNodeCard,
+  peer_agentic_site: AgentNodeCard,
+  causal_agent: AgentNodeCard,
+  loop: AgentNodeCard,
+  gate: AgentNodeCard,
+  output: AgentNodeCard,
+};
 
 export default function App() {
-  const [selectedTemplate, setSelectedTemplate] = useState<string>(TEMPLATES[0].id);
+  const [activeDag, setActiveDag] = useState<AgentDagSpec>(DAG_TEMPLATES[0]);
   const [prompt, setPrompt] = useState("");
+  const [runInput, setRunInput] = useState("");
+  const [peerUrl, setPeerUrl] = useState("");
+  const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig());
+  const [showByok, setShowByok] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [logs, setLogs] = useState<NodeRunLog[]>([]);
+  const [activeTab, setActiveTab] = useState<"runs" | "spec">("runs");
+
+  const compiled = useMemo(() => compileDagToAgenticSpec(activeDag), [activeDag]);
+
+  const flowNodes: Node[] = useMemo(
+    () =>
+      activeDag.nodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: n.data as unknown as Record<string, unknown>,
+      })),
+    [activeDag.nodes]
+  );
+
+  const flowEdges: Edge[] = useMemo(
+    () =>
+      activeDag.edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        label: e.label,
+        animated: isRunning,
+        style: { stroke: "#6366f1" },
+        labelStyle: { fill: "#cbd5e1", fontSize: 10 },
+      })),
+    [activeDag.edges, isRunning]
+  );
+
+  const handleSelectTemplate = (tpl: AgentDagSpec) => {
+    setActiveDag(tpl);
+    setLogs([]);
+  };
+
+  const handleGenerate = async () => {
+    if (!prompt.trim()) return;
+    setIsGenerating(true);
+    try {
+      const next = await generateDagFromPrompt(prompt.trim(), byok);
+      setActiveDag(next);
+      setLogs([]);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleAddPeerNode = () => {
+    if (!peerUrl.trim()) return;
+    const id = `peer_${activeDag.nodes.length + 1}`;
+    const newNode = {
+      id,
+      type: "peer_agentic_site" as const,
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Imported Peer Site",
+        kind: "peer_agentic_site" as const,
+        peerManifestUrl: peerUrl.trim(),
+        instructions: `Query peer agentic site at ${peerUrl.trim()}`,
+        status: "idle" as const,
+      },
+    };
+    const lastNode = activeDag.nodes[activeDag.nodes.length - 1];
+    const nextNodes = [...activeDag.nodes, newNode];
+    const nextEdges = lastNode
+      ? [
+          ...activeDag.edges,
+          { id: `e_${id}`, source: lastNode.id, target: id, label: "peer-call" },
+        ]
+      : activeDag.edges;
+
+    setActiveDag({
+      ...activeDag,
+      nodes: layoutDagNodes(nextNodes, nextEdges),
+      edges: nextEdges,
+    });
+    setPeerUrl("");
+  };
+
+  const handleRun = async () => {
+    setIsRunning(true);
+    setLogs([]);
+    setActiveTab("runs");
+
+    const updateNodeStatus = (nodeId: string, status: NodeRunStatus, output?: string) => {
+      setActiveDag((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) =>
+          n.id === nodeId
+            ? { ...n, data: { ...n.data, status, ...(output ? { lastOutput: output } : {}) } }
+            : n
+        ),
+      }));
+    };
+
+    try {
+      const runLogs = await executeDagInBrowser(activeDag, runInput, byok, updateNodeStatus);
+      setLogs(runLogs);
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const handleDownloadSpec = () => {
+    const blob = new Blob([JSON.stringify(compiled, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${activeDag.id}.agentic-bundle.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 px-6 py-4 flex items-center justify-between">
+    <div className="h-screen flex flex-col bg-slate-950 text-slate-100">
+      <header className="border-b border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold">Open Agentic DAG Studio</h1>
+          <h1 className="text-base font-semibold tracking-tight">Open Agentic DAG Studio</h1>
           <p className="text-xs text-slate-400">
-            Browser-native agentic workflow builder &amp; Open Agentic Web spec compiler
+            Browser-native causal &amp; agentic workflow builder ·{" "}
+            <span className="text-indigo-400">{PROVIDER_DEFAULTS[byok.provider].label}</span>
           </p>
         </div>
-        <div className="flex items-center gap-3 text-xs">
-          <a href="/agent-manifest.json" className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">
+
+        <div className="flex items-center gap-2 text-xs">
+          <a
+            href="/agent-manifest.json"
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-mono"
+          >
             agent-manifest.json
           </a>
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 font-medium"
+            onClick={handleDownloadSpec}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700"
           >
-            BYOK Settings
+            <Download className="w-3.5 h-3.5" />
+            Export Spec
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowByok(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            BYOK
+          </button>
+          <button
+            type="button"
+            disabled={isRunning}
+            onClick={handleRun}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-medium"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {isRunning ? "Running..." : "Run in Browser"}
           </button>
         </div>
       </header>
 
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-4">
-        <aside className="border-r border-slate-800 p-4 space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">
-              Natural Language Goal
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+        {/* Left Sidebar */}
+        <aside className="lg:col-span-3 border-r border-slate-800 p-4 space-y-5 overflow-y-auto">
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-300">
+              1. Generate DAG from Natural Language
             </label>
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="e.g. Watch semiconductor news, analyze 1st & 2nd order effects on NVDA..."
-              className="w-full h-24 rounded bg-slate-900 border border-slate-700 p-2 text-sm"
+              placeholder="e.g. Track semiconductor tariffs, analyze 1st & 2nd order effects on NVDA & TSMC..."
+              className="w-full h-20 rounded bg-slate-900 border border-slate-700 p-2 text-xs"
             />
+            <button
+              type="button"
+              disabled={isGenerating || !prompt.trim()}
+              onClick={handleGenerate}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-medium"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {isGenerating ? "Generating..." : "Auto-Generate DAG"}
+            </button>
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-400">Starter Templates</p>
-            {TEMPLATES.map((tpl) => (
+            <label className="block text-xs font-medium text-slate-300">
+              2. Starter Templates
+            </label>
+            {DAG_TEMPLATES.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
-                onClick={() => setSelectedTemplate(tpl.id)}
-                className={`w-full text-left p-3 rounded border text-xs ${
-                  selectedTemplate === tpl.id
+                onClick={() => handleSelectTemplate(tpl)}
+                className={`w-full text-left p-2.5 rounded border text-xs ${
+                  activeDag.id === tpl.id
                     ? "border-indigo-500 bg-indigo-950/40"
                     : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
                 }`}
               >
-                <div className="font-medium text-slate-200">{tpl.title}</div>
-                <div className="text-slate-400 mt-1">{tpl.summary}</div>
+                <div className="font-medium text-slate-100">{tpl.name}</div>
+                <div className="text-slate-400 mt-0.5 text-[11px]">{tpl.description}</div>
               </button>
             ))}
           </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-300">
+              3. Import Peer Agentic Site (URL)
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                value={peerUrl}
+                onChange={(e) => setPeerUrl(e.target.value)}
+                placeholder="https://site.com/agent-manifest.json"
+                className="flex-1 rounded bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs font-mono"
+              />
+              <button
+                type="button"
+                onClick={handleAddPeerNode}
+                className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs"
+                title="Add Peer Agentic Node"
+              >
+                <Globe className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-300">
+              4. Run Input / Query
+            </label>
+            <input
+              value={runInput}
+              onChange={(e) => setRunInput(e.target.value)}
+              placeholder="Optional input for this run..."
+              className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs"
+            />
+          </div>
         </aside>
 
-        <section className="lg:col-span-3 flex items-center justify-center p-8">
-          <div className="max-w-lg text-center space-y-2 border border-dashed border-slate-800 rounded-xl p-8">
-            <p className="text-sm font-medium text-slate-200">
-              React Flow Canvas &amp; Airflow Run Inspector Placeholder
-            </p>
-            <p className="text-xs text-slate-400">
-              Active template: <span className="text-indigo-400 font-mono">{selectedTemplate}</span>
-            </p>
+        {/* Center Canvas + Bottom Inspector */}
+        <section className="lg:col-span-9 flex flex-col min-h-0">
+          <div className="flex-1 min-h-[320px]">
+            <ReactFlow
+              nodes={flowNodes}
+              edges={flowEdges}
+              nodeTypes={NODE_TYPES}
+              fitView
+              colorMode="dark"
+            >
+              <Background gap={18} color="#1e293b" />
+              <Controls />
+              <MiniMap nodeColor="#4f46e5" maskColor="rgba(2, 6, 23, 0.7)" />
+            </ReactFlow>
+          </div>
+
+          <div className="h-56 border-t border-slate-800 bg-slate-900/70 flex flex-col">
+            <div className="px-4 py-2 border-b border-slate-800 flex items-center gap-4 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab("runs")}
+                className={`font-medium ${
+                  activeTab === "runs" ? "text-indigo-400" : "text-slate-400"
+                }`}
+              >
+                Airflow Run Inspector ({logs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("spec")}
+                className={`font-medium ${
+                  activeTab === "spec" ? "text-indigo-400" : "text-slate-400"
+                }`}
+              >
+                Compiled Open Agentic Spec (.json)
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 text-xs">
+              {activeTab === "runs" ? (
+                logs.length === 0 ? (
+                  <p className="text-slate-500">
+                    Click &ldquo;Run in Browser&rdquo; to execute the DAG client-side.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {logs.map((log) => (
+                      <div
+                        key={log.nodeId}
+                        className="rounded border border-slate-800 bg-slate-950/70 p-2.5"
+                      >
+                        <div className="flex items-center justify-between font-mono text-[11px]">
+                          <span className="text-slate-200 font-semibold">{log.label}</span>
+                          <span className="text-emerald-400">
+                            {log.status} · {log.durationMs}ms
+                          </span>
+                        </div>
+                        <p className="text-slate-300 mt-1 whitespace-pre-wrap">{log.output}</p>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (
+                <pre className="font-mono text-[11px] text-slate-300 whitespace-pre-wrap">
+                  {JSON.stringify(compiled, null, 2)}
+                </pre>
+              )}
+            </div>
           </div>
         </section>
-      </main>
+      </div>
+
+      {showByok && (
+        <ByokModal
+          config={byok}
+          onSave={(next) => {
+            setByok(next);
+            saveByokConfig(next);
+          }}
+          onClose={() => setShowByok(false)}
+        />
+      )}
     </div>
   );
 }
