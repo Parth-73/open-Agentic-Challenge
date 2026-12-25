@@ -41,17 +41,17 @@ export function BottomDock({
 
   return (
     <div
-      className={`border-t border-slate-800 bg-[#111722] flex flex-col transition-all ${
+      className={`border-t-2 border-zinc-700 bg-[#1A1A1E] flex flex-col transition-all ${
         expanded ? "h-80" : "h-56"
       }`}
     >
-      <div className="px-4 py-2 border-b border-slate-800 flex items-center justify-between gap-4">
+      <div className="px-4 py-2 border-b-2 border-zinc-700 flex items-center justify-between gap-4">
         <div className="flex items-center gap-5 text-xs">
           <button
             type="button"
             onClick={() => onTabChange("runs")}
-            className={`font-medium cursor-pointer transition-colors ${
-              activeTab === "runs" ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
+            className={`font-semibold cursor-pointer transition-colors ${
+              activeTab === "runs" ? "text-lime-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             Causal &amp; Output View ({logs.length})
@@ -59,8 +59,8 @@ export function BottomDock({
           <button
             type="button"
             onClick={() => onTabChange("grid")}
-            className={`font-medium cursor-pointer transition-colors ${
-              activeTab === "grid" ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
+            className={`font-semibold cursor-pointer transition-colors ${
+              activeTab === "grid" ? "text-fuchsia-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             Airflow Run Grid
@@ -68,8 +68,8 @@ export function BottomDock({
           <button
             type="button"
             onClick={() => onTabChange("spec")}
-            className={`font-medium cursor-pointer transition-colors ${
-              activeTab === "spec" ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
+            className={`font-semibold cursor-pointer transition-colors ${
+              activeTab === "spec" ? "text-purple-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             Open Agentic Spec (.json)
@@ -104,7 +104,7 @@ export function BottomDock({
                   </span>
                 ))}
                 {validation.warnings.map((warn, i) => (
-                  <span key={i} className="text-amber-400 text-[11px]">
+                  <span key={i} className="text-fuchsia-400 text-[11px]">
                     {warn}
                   </span>
                 ))}
@@ -128,7 +128,7 @@ export function BottomDock({
                 </Button>
               </div>
             </div>
-            <pre className="font-mono text-[11px] text-slate-300 whitespace-pre-wrap">
+            <pre className="font-mono text-[11px] text-zinc-300 whitespace-pre-wrap">
               {JSON.stringify(compiled, null, 2)}
             </pre>
           </div>

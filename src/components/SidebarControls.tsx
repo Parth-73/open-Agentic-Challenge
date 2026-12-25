@@ -37,9 +37,9 @@ export function SidebarControls({
   };
 
   return (
-    <aside className="lg:col-span-3 border-r border-slate-800 bg-[#111722]/70 p-4 flex flex-col gap-5 overflow-y-auto">
+    <aside className="lg:col-span-3 border-r-2 border-zinc-700 bg-[#1A1A1E] p-4 flex flex-col gap-5 overflow-y-auto">
       <div className="space-y-2">
-        <label className="block text-xs font-medium text-slate-200">
+        <label className="block text-xs font-semibold text-zinc-200">
           Generate workflow from goal
         </label>
         <Textarea
@@ -49,6 +49,7 @@ export function SidebarControls({
           placeholder="Describe what to monitor or coordinate..."
         />
         <Button
+          variant="purple"
           className="w-full"
           disabled={isGenerating || !prompt.trim()}
           onClick={handleGenerate}
@@ -59,7 +60,7 @@ export function SidebarControls({
       </div>
 
       <div className="space-y-2">
-        <div className="text-xs font-medium text-slate-200">Showcase templates</div>
+        <div className="text-xs font-semibold text-zinc-200">Showcase templates</div>
         <div className="space-y-2">
           {templates.map((tpl) => {
             const active = activeDagId === tpl.id;
@@ -68,14 +69,14 @@ export function SidebarControls({
                 key={tpl.id}
                 type="button"
                 onClick={() => onSelectTemplate(tpl)}
-                className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                className={`w-full text-left p-3 rounded-sm border-2 transition-colors cursor-pointer ${
                   active
-                    ? "border-sky-500 bg-sky-950/30"
-                    : "border-slate-800 bg-[#0B0F14] hover:border-slate-700"
+                    ? "border-fuchsia-500 bg-[#261a24] shadow-[2px_2px_0px_#db2777]"
+                    : "border-zinc-700 bg-[#121215] hover:border-zinc-500"
                 }`}
               >
-                <div className="text-xs font-medium text-slate-100">{tpl.name}</div>
-                <div className="text-[11px] text-slate-400 mt-1 leading-snug">
+                <div className="text-xs font-semibold text-zinc-100">{tpl.name}</div>
+                <div className="text-[11px] text-zinc-400 mt-1 leading-snug">
                   {tpl.description}
                 </div>
               </button>
@@ -84,8 +85,8 @@ export function SidebarControls({
         </div>
       </div>
 
-      <div className="space-y-2 mt-auto pt-2 border-t border-slate-800/80">
-        <label className="block text-xs font-medium text-slate-200">
+      <div className="space-y-2 mt-auto pt-3 border-t-2 border-zinc-700">
+        <label className="block text-xs font-semibold text-zinc-200">
           Connect peer agentic site
         </label>
         <div className="flex gap-1.5">
@@ -101,7 +102,7 @@ export function SidebarControls({
             onClick={handleAddPeer}
             title="Add Peer Agentic Node"
           >
-            <Globe className="w-3.5 h-3.5" />
+            <Globe className="w-3.5 h-3.5 text-fuchsia-400" />
           </Button>
         </div>
       </div>

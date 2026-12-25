@@ -67,8 +67,8 @@ export default function App() {
         target: e.target,
         label: e.label,
         animated: isRunning,
-        style: { stroke: "#0ea5e9" },
-        labelStyle: { fill: "#cbd5e1", fontSize: 10 },
+        style: { stroke: "#db2777", strokeWidth: 2 },
+        labelStyle: { fill: "#e4e4e7", fontSize: 10 },
       })),
     [activeDag.edges, isRunning]
   );
@@ -246,7 +246,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-[#0B0F14] text-slate-100">
+    <div className="h-screen flex flex-col bg-[#121215] text-zinc-100">
       <TopBar
         byok={byok}
         isRunning={isRunning}

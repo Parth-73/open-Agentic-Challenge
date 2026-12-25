@@ -1,4 +1,4 @@
-export type ByokProvider = "demo" | "otari" | "openrouter" | "openai" | "ollama";
+export type ByokProvider = "demo" | "nvidia" | "otari" | "openrouter" | "openai" | "ollama";
 
 export interface ByokConfig {
   provider: ByokProvider;
@@ -14,6 +14,11 @@ export const PROVIDER_DEFAULTS: Record<ByokProvider, { baseUrl: string; model: s
     baseUrl: "",
     model: "local-simulator",
     label: "Demo Simulator (No Key Required)",
+  },
+  nvidia: {
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    model: "meta/llama-3.1-70b-instruct",
+    label: "NVIDIA NIM (BYOK)",
   },
   otari: {
     baseUrl: "https://api.otari.mozilla.ai/v1",
@@ -58,6 +63,20 @@ export function saveByokConfig(config: ByokConfig): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
 }
 
+function resolveChatEndpoint(config: ByokConfig): string {
+  const cleanBase = config.baseUrl.replace(/\/$/, "");
+  // In local Vite dev, route NVIDIA NIM calls through /nvidia-api proxy to avoid browser CORS blocks
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
+    config.provider === "nvidia" &&
+    cleanBase.startsWith("https://integrate.api.nvidia.com")
+  ) {
+    return "/nvidia-api/chat/completions";
+  }
+  return `${cleanBase}/chat/completions`;
+}
+
 export async function callByokChat(
   config: ByokConfig,
   systemPrompt: string,
@@ -67,7 +86,7 @@ export async function callByokChat(
     return `[Demo Mode] Processed "${userPrompt.slice(0, 80)}" using node instructions: ${systemPrompt}`;
   }
 
-  const endpoint = `${config.baseUrl.replace(/\/$/, "")}/chat/completions`;
+  const endpoint = resolveChatEndpoint(config);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };

@@ -65,18 +65,17 @@ export function DagCanvas({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      {/* Sleek Run Input Bar so it is always visible and never clipped */}
-      <div className="px-4 py-2 border-b border-slate-800 bg-[#0E131B] flex items-center gap-3">
-        <span className="text-[11px] font-medium text-slate-400 shrink-0">Run Input</span>
+      <div className="px-4 py-2 border-b-2 border-zinc-700 bg-[#16161a] flex items-center gap-3">
+        <span className="text-[11px] font-semibold text-lime-400 shrink-0">Run Input</span>
         <Input
           value={runInput}
           onChange={(e) => onRunInputChange(e.target.value)}
           placeholder="Enter event, tickers, or resource requirements for this run..."
-          className="h-7 text-xs bg-[#0B0F14]"
+          className="h-7 text-xs bg-[#121215]"
         />
       </div>
 
-      <div className="flex-1 min-h-[280px] flex min-w-0">
+      <div className="flex-1 min-h-[280px] flex min-w-0 bg-[#121215]">
         <div className="flex-1 min-w-0">
           <ReactFlow
             key={dagKey}
@@ -92,27 +91,27 @@ export function DagCanvas({
             fitViewOptions={{ padding: 0.28 }}
             colorMode="dark"
           >
-            <Background gap={22} color="#1e293b" />
+            <Background gap={22} color="#27272a" />
             <Controls position="bottom-left" />
             {showMiniMap && (
               <MiniMap
                 position="bottom-right"
                 style={{ width: 136, height: 84 }}
-                nodeColor="#0ea5e9"
-                maskColor="rgba(11, 15, 20, 0.75)"
+                nodeColor="#a3e635"
+                maskColor="rgba(18, 18, 21, 0.8)"
               />
             )}
             <Panel position="top-right" className="flex gap-1.5">
               <Button variant="secondary" size="sm" onClick={onAddNode}>
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5 text-lime-400" />
                 Add Node
               </Button>
               <Button variant="secondary" size="sm" onClick={onAutoLayout}>
-                <LayoutGrid className="w-3.5 h-3.5" />
+                <LayoutGrid className="w-3.5 h-3.5 text-purple-400" />
                 Auto-Layout
               </Button>
               <Button
-                variant={showMiniMap ? "default" : "secondary"}
+                variant={showMiniMap ? "purple" : "secondary"}
                 size="sm"
                 onClick={() => setShowMiniMap((v) => !v)}
                 title="Toggle MiniMap"
