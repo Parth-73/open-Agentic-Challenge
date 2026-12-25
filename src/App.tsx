@@ -9,7 +9,7 @@ import {
 } from "@xyflow/react";
 import { Play, Sparkles, KeyRound, Download, Globe } from "lucide-react";
 import { DAG_TEMPLATES } from "./data/templates";
-import { compileDagToAgenticSpec } from "./compiler/specCompiler";
+import { compileDagToAgenticSpec, validateDagSpec } from "./compiler/specCompiler";
 import { AgentNodeCard } from "./components/AgentNodeCard";
 import { ByokModal } from "./components/ByokModal";
 import {
@@ -49,6 +49,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<"runs" | "spec">("runs");
 
   const compiled = useMemo(() => compileDagToAgenticSpec(activeDag), [activeDag]);
+  const validation = useMemo(() => validateDagSpec(activeDag), [activeDag]);
 
   const flowNodes: Node[] = useMemo(
     () =>
@@ -148,14 +149,18 @@ export default function App() {
     }
   };
 
-  const handleDownloadSpec = () => {
-    const blob = new Blob([JSON.stringify(compiled, null, 2)], { type: "application/json" });
+  const downloadJson = (filename: string, payload: unknown) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${activeDag.id}.agentic-bundle.json`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSpec = () => {
+    downloadJson(`${activeDag.id}.agentic-bundle.json`, compiled);
   };
 
   return (
@@ -349,9 +354,52 @@ export default function App() {
                   </div>
                 )
               ) : (
-                <pre className="font-mono text-[11px] text-slate-300 whitespace-pre-wrap">
-                  {JSON.stringify(compiled, null, 2)}
-                </pre>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded font-mono text-[11px] border ${
+                          validation.valid
+                            ? "bg-emerald-950/70 text-emerald-300 border-emerald-700"
+                            : "bg-rose-950/70 text-rose-300 border-rose-700"
+                        }`}
+                      >
+                        {validation.valid ? "SPEC VALID" : `INVALID (${validation.errors.length})`}
+                      </span>
+                      {validation.errors.map((err, i) => (
+                        <span key={i} className="text-rose-400 text-[11px]">
+                          {err}
+                        </span>
+                      ))}
+                      {validation.warnings.map((warn, i) => (
+                        <span key={i} className="text-amber-400 text-[11px]">
+                          {warn}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => downloadJson("agent-manifest.json", compiled.manifest)}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 font-mono text-[11px]"
+                      >
+                        Download agent-manifest.json
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadJson(`${activeDag.id}.network.json`, compiled.network)
+                        }
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 font-mono text-[11px]"
+                      >
+                        Download {activeDag.id}.network.json
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="font-mono text-[11px] text-slate-300 whitespace-pre-wrap">
+                    {JSON.stringify(compiled, null, 2)}
+                  </pre>
+                </div>
               )}
             </div>
           </div>
