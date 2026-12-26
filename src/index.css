@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* Remove React Flow's default .react-flow__node-output/.react-flow__node box styling */
+.react-flow__node {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  width: auto !important;
+  box-shadow: none !important;
+}
+
 /* Solid concrete workbench styling for React Flow controls & minimap (no blur) */
 .react-flow__controls {
   background: #1a1a1e !important;
