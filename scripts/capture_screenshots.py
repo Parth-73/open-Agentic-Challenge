@@ -104,8 +104,42 @@ def capture_all() -> None:
             page.wait_for_timeout(300)
             page.screenshot(path=str(OUT_DIR / "06-vertical-layout-minimap.png"))
 
+            # Reset back to LR and hide MiniMap for remaining shots
+            page.get_by_role("button", name="TB").click()
+            page.locator('button[title="Toggle MiniMap"]').click()
+            page.wait_for_timeout(300)
+
+            # 7. Natural-language goal -> Build DAG
+            page.locator("aside textarea").fill(
+                "Track semiconductor tariffs and compute 1st & 2nd order NVDA ripple effects"
+            )
+            page.get_by_role("button", name="Build DAG").click()
+            page.wait_for_timeout(600)
+            page.screenshot(path=str(OUT_DIR / "07-nl-dag-generation.png"))
+
+            # 8. Edge label editor bar
+            page.locator(".react-flow__edge").first.dispatch_event("click")
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT_DIR / "08-edge-label-editor.png"))
+
+            # 9. Data Fetch node with CoinGecko / HackerNews presets
+            page.get_by_role("button", name="Flight & Rent Price Watcher").click()
+            page.wait_for_timeout(600)
+            page.locator('[data-id="signal_fetch"]').dispatch_event("click")
+            page.wait_for_timeout(300)
+            page.get_by_role("button", name="CoinGecko BTC/ETH").click()
+            page.wait_for_timeout(200)
+            page.screenshot(path=str(OUT_DIR / "09-data-fetch-presets.png"))
+            page.get_by_role("button", name="Close").click()
+
+            # 10. Watch 30s active mode + expanded dock
+            page.get_by_role("button", name="Watch 30s").click()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT_DIR / "10-watch-mode-active.png"))
+            page.get_by_role("button", name="Watching (30s)").click()
+
             browser.close()
-        print(f"Saved 6 screenshots to {OUT_DIR}")
+        print(f"Saved 10 screenshots to {OUT_DIR}")
     finally:
         server.terminate()
         try:

@@ -22,42 +22,32 @@ Traditional agentic apps rely on heavy server-side Python backends. The **Open A
 
 ```mermaid
 flowchart TB
-    subgraph UI["1. Visual Workbench (React + Tailwind + React Flow)"]
-        direction LR
-        PAL["Drag-and-Drop Node Palette"] --> CANVAS["Interactive DAG Canvas + Dagre Auto-Layout"]
-        CANVAS --> INSP["Node & Edge Inspector"]
-        CANVAS --> DOCK["Bottom Dock: Causal View / Airflow Grid / Spec JSON"]
+    subgraph UI[Visual Workbench]
+        PAL[Drag-and-Drop Node Palette] --> CANVAS[React Flow Canvas and Dagre Layout]
+        CANVAS --> INSP[Node and Edge Inspector]
+        CANVAS --> DOCK[Bottom Dock: Causal View / Airflow Grid / Spec JSON]
     end
 
-    subgraph COMP["2. Open Agentic Web Spec Compiler"]
-        direction LR
-        VAL["validateDagSpec (Cycle & Peer URL Checks)"]
-        GEN["compileDagToAgenticSpec"]
-        EXP["Export: agent-manifest.json + .network.json + index.html"]
-        VAL --> GEN --> EXP
+    subgraph COMP[Open Agentic Web Spec Compiler]
+        VAL[validateDagSpec: Cycle and Peer URL Checks] --> GEN[compileDagToAgenticSpec]
+        GEN --> EXP[Export: manifest.json, network.json, index.html]
     end
 
-    subgraph RT["3. Browser-Native Runtime & BYOK Layer"]
-        direction LR
-        RUN["executeDagInBrowser (Topological Runner)"]
-        PUB["public/runtime/browser-runtime.js (window.OpenAgenticRuntime)"]
-        DATA["Live Data Fetch (JSON/RSS/APIs)"]
-        PEER["Peer Agentic Site Discovery (agent-manifest.json)"]
-        BYOK["BYOK Router (localStorage): NVIDIA NIM / Otari / OpenRouter / Ollama"]
-        RUN --> DATA
-        RUN --> PEER
-        RUN --> BYOK
+    subgraph RT[Browser-Native Runtime and BYOK]
+        RUN[executeDagInBrowser: Topological Runner] --> DATA[Live Data Fetch: JSON and RSS]
+        RUN --> PEER[Peer Site Discovery: agent-manifest.json]
+        RUN --> BYOK[BYOK Router: NVIDIA NIM / Otari / OpenRouter / Ollama]
     end
 
-    subgraph PROXY["4. Optional CORS Edge Proxy (Dev & Prod)"]
-        direction LR
-        VITE["Vite Dev Proxy (/nvidia-api)"]
-        VERCEL["Vercel Edge Function (api/nvidia/[...path].ts)"]
+    subgraph PROXY[CORS Edge Proxy]
+        VITE[Vite Dev Proxy]
+        VERCEL[Vercel Edge Function]
     end
 
-    UI --> COMP
-    UI --> RT
-    BYOK -.-> PROXY
+    CANVAS --> VAL
+    CANVAS --> RUN
+    BYOK -.-> VITE
+    BYOK -.-> VERCEL
 ```
 
 ---
@@ -70,8 +60,8 @@ classDiagram
         +string id
         +string name
         +string description
-        +AgentDagNode[] nodes
-        +AgentDagEdge[] edges
+        +List~AgentDagNode~ nodes
+        +List~AgentDagEdge~ edges
     }
 
     class AgentDagNode {
@@ -104,7 +94,7 @@ classDiagram
     }
 
     class BrowserRunner {
-        +executeDagInBrowser(dag, input, byok, onStatus) NodeRunLog[]
+        +executeDagInBrowser(dag, input, byok) NodeRunLogList
         +generateDagFromPrompt(prompt, byok) AgentDagSpec
     }
 
@@ -119,9 +109,9 @@ classDiagram
     AgentDagSpec "1" *-- "*" AgentDagNode
     AgentDagSpec "1" *-- "*" AgentDagEdge
     AgentDagNode "1" *-- "1" AgentDagNodeData
-    SpecCompiler ..> AgentDagSpec : compiles & validates
-    BrowserRunner ..> AgentDagSpec : executes topologically
-    BrowserRunner ..> ByokConfig : invokes LLM
+    SpecCompiler ..> AgentDagSpec : compiles
+    BrowserRunner ..> AgentDagSpec : executes
+    BrowserRunner ..> ByokConfig : calls LLM
 ```
 
 ---
@@ -132,39 +122,45 @@ classDiagram
 sequenceDiagram
     actor User
     participant Canvas as React Flow Canvas
-    participant Runner as BrowserRunner (Topological)
-    participant Peer as Peer Site (agent-manifest.json)
-    participant LLM as BYOK LLM (NVIDIA NIM / Otari / Demo)
-    participant Dock as Causal View & Airflow Grid
+    participant Runner as BrowserRunner
+    participant Peer as Peer Site or Live API
+    participant LLM as BYOK LLM
+    participant Dock as Causal View and Airflow Grid
 
-    User->>Canvas: Click "Run in Browser" (with Run Input)
+    User->>Canvas: Click Run in Browser
     Canvas->>Runner: executeDagInBrowser(activeDag, runInput, byok)
     loop Each node in topological order
-        Runner-->>Canvas: onNodeStatus(nodeId, "running")
-        alt kind == "peer_agentic_site"
+        Runner-->>Canvas: onNodeStatus(nodeId, running)
+        alt kind is peer_agentic_site
             Runner->>Peer: GET peerManifestUrl
-            Peer-->>Runner: site_name & network capabilities
-        else kind == "data_fetch"
-            Runner->>Peer: GET dataUrl (live JSON/text)
-            Peer-->>Runner: live payload
+            Peer-->>Runner: site_name and networks
+        else kind is data_fetch
+            Runner->>Peer: GET dataUrl
+            Peer-->>Runner: live JSON or text payload
         end
-        Runner->>LLM: POST /chat/completions (instructions + upstream context)
+        Runner->>LLM: POST chat completions
         LLM-->>Runner: stage analysis output
-        Runner-->>Canvas: onNodeStatus(nodeId, "success", output)
+        Runner-->>Canvas: onNodeStatus(nodeId, success, output)
     end
-    Runner-->>Dock: Save DagRunRecord & render stage cards + Airflow grid
+    Runner-->>Dock: Save DagRunRecord and render outputs
 ```
 
 ---
 
-## Showcase Templates & Screenshots
+## Full Feature Showcase (10 Screenshots)
 
-| Template / Feature | Screenshot |
+| Feature / Use Case | Screenshot |
 | :--- | :--- |
-| **ResourceOS Coordinator + Node Inspector** — Discover & coordinate peer agentic resource-provider websites via `agent-manifest.json` | ![ResourceOS Inspector](docs/screenshots/02-resource-os-inspector.png) |
-| **Airflow-Style Run History Grid** — Track task-by-run status across executions and inspect per-stage timings | ![Airflow Run Grid](docs/screenshots/03-airflow-run-grid.png) |
-| **BYOK Settings (NVIDIA NIM)** — Configure `nvapi-...`, Mozilla Otari, OpenRouter, or Ollama in `localStorage` with 1-click connection test | ![BYOK NVIDIA Modal](docs/screenshots/04-byok-nvidia-modal.png) |
-| **Vertical (`TB`) Layout + Spec Export** — Toggle horizontal/vertical layout, inspect live spec validation, and export `index.html` | ![Vertical Layout & Spec](docs/screenshots/06-vertical-layout-minimap.png) |
+| **1. Causal Market Watcher (Executed)** — Stage-by-stage 1st & 2nd-order outputs with copy buttons | ![Causal Watcher](docs/screenshots/01-causal-watcher-executed.png) |
+| **2. ResourceOS Coordinator + Node Inspector** — Query peer agentic websites via `agent-manifest.json` | ![ResourceOS Inspector](docs/screenshots/02-resource-os-inspector.png) |
+| **3. Airflow-Style Run History Grid** — Task-by-run status matrix persisted in `localStorage` | ![Airflow Run Grid](docs/screenshots/03-airflow-run-grid.png) |
+| **4. BYOK Settings (NVIDIA NIM)** — Configure `nvapi-...`, Otari, OpenRouter, or Ollama + Test Connection | ![BYOK NVIDIA Modal](docs/screenshots/04-byok-nvidia-modal.png) |
+| **5. Open Agentic Spec & Validator** — Live cycle/peer validation + download manifest, network, or `index.html` | ![Open Agentic Spec](docs/screenshots/05-open-agentic-spec.png) |
+| **6. Vertical (`TB`) Layout + MiniMap** — Switch horizontal/vertical `dagre` layout & toggle MiniMap | ![Vertical Layout](docs/screenshots/06-vertical-layout-minimap.png) |
+| **7. Natural-Language DAG Builder** — Type any goal and click **Build DAG** to auto-generate a graph | ![NL DAG Generation](docs/screenshots/07-nl-dag-generation.png) |
+| **8. Interactive Edge Label Editor** — Click any edge to rename its label or delete the connection | ![Edge Label Editor](docs/screenshots/08-edge-label-editor.png) |
+| **9. Live Data Fetch Presets** — 1-click CoinGecko BTC/ETH & HackerNews APIs fed into downstream agents | ![Data Fetch Presets](docs/screenshots/09-data-fetch-presets.png) |
+| **10. Watch Mode (30s Auto-Run)** — Continuous live polling mode for real-time market & price tracking | ![Watch Mode Active](docs/screenshots/10-watch-mode-active.png) |
 
 ---
 
@@ -191,6 +187,6 @@ npm test
 # 4. Build for production
 npm run build
 
-# 5. (Optional) Capture fresh documentation screenshots via headless Chromium
+# 5. Capture all 10 documentation screenshots via headless Chromium
 uv run --with playwright python3 scripts/capture_screenshots.py
 ```
