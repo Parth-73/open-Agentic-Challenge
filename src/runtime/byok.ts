@@ -63,12 +63,11 @@ export function saveByokConfig(config: ByokConfig): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
 }
 
-function resolveChatEndpoint(config: ByokConfig): string {
+export function resolveChatEndpoint(config: ByokConfig): string {
   const cleanBase = config.baseUrl.replace(/\/$/, "");
-  // In local Vite dev, route NVIDIA NIM calls through /nvidia-api proxy to avoid browser CORS blocks
+  // Route NVIDIA NIM calls through /nvidia-api (Vite proxy in dev, Vercel Edge in prod) to avoid CORS blocks
   if (
     typeof window !== "undefined" &&
-    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
     config.provider === "nvidia" &&
     cleanBase.startsWith("https://integrate.api.nvidia.com")
   ) {

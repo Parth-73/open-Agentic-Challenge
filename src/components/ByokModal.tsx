@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { PROVIDER_DEFAULTS, type ByokConfig, type ByokProvider } from "../runtime/byok";
+import { callByokChat, PROVIDER_DEFAULTS, type ByokConfig, type ByokProvider } from "../runtime/byok";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
@@ -11,15 +11,34 @@ interface ByokModalProps {
 
 export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
   const [draft, setDraft] = useState<ByokConfig>(config);
+  const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testing, setTesting] = useState(false);
 
   const handleProviderChange = (provider: ByokProvider) => {
     const defaults = PROVIDER_DEFAULTS[provider];
+    setTestStatus(null);
     setDraft({
       ...draft,
       provider,
       baseUrl: defaults.baseUrl,
       model: defaults.model,
     });
+  };
+
+  const handleTestKey = async () => {
+    setTesting(true);
+    setTestStatus(null);
+    try {
+      const reply = await callByokChat(draft, "Reply with only: OK", "Ping");
+      setTestStatus({ ok: true, msg: `Connected: ${reply.slice(0, 60)}` });
+    } catch (err) {
+      setTestStatus({
+        ok: false,
+        msg: err instanceof Error ? err.message : "Connection failed",
+      });
+    } finally {
+      setTesting(false);
+    }
   };
 
   return (
@@ -55,9 +74,8 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
 
           {draft.provider === "nvidia" && (
             <div className="rounded-sm border-2 border-lime-500/60 bg-lime-950/40 px-2.5 py-2 text-[11px] text-lime-200">
-              Paste your <span className="font-mono font-semibold">nvapi-...</span> key below. Local
-              dev automatically proxies via <span className="font-mono">/nvidia-api</span> to avoid
-              CORS.
+              Paste your <span className="font-mono font-semibold">nvapi-...</span> key below.
+              Automatically routes via <span className="font-mono">/nvidia-api</span> to avoid CORS.
             </div>
           )}
 
@@ -91,20 +109,37 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
               </div>
             </>
           )}
+
+          {testStatus && (
+            <div
+              className={`rounded-sm border-2 px-2.5 py-2 text-[11px] font-mono break-words ${
+                testStatus.ok
+                  ? "border-lime-500 bg-lime-950/50 text-lime-200"
+                  : "border-rose-500 bg-rose-950/50 text-rose-200"
+              }`}
+            >
+              {testStatus.msg}
+            </div>
+          )}
         </div>
 
-        <div className="flex justify-end gap-2 pt-3 border-t-2 border-zinc-700">
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
+        <div className="flex items-center justify-between gap-2 pt-3 border-t-2 border-zinc-700">
+          <Button variant="secondary" disabled={testing} onClick={handleTestKey}>
+            {testing ? "Testing..." : "Test Connection"}
           </Button>
-          <Button
-            onClick={() => {
-              onSave(draft);
-              onClose();
-            }}
-          >
-            Save Settings
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                onSave(draft);
+                onClose();
+              }}
+            >
+              Save Settings
+            </Button>
+          </div>
         </div>
       </div>
     </div>

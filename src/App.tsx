@@ -59,6 +59,7 @@ export default function App() {
   const [runHistory, setRunHistory] = useState<DagRunRecord[]>(() => loadRunHistory());
   const [activeTab, setActiveTab] = useState<"runs" | "grid" | "spec">("runs");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [watchMode, setWatchMode] = useState(false);
   const [undoStack, setUndoStack] = useState<AgentDagSpec[]>([]);
   const [redoStack, setRedoStack] = useState<AgentDagSpec[]>([]);
@@ -123,6 +124,11 @@ export default function App() {
   const selectedNode = useMemo(
     () => activeDag.nodes.find((n) => n.id === selectedNodeId) ?? null,
     [activeDag.nodes, selectedNodeId]
+  );
+
+  const selectedEdge = useMemo(
+    () => activeDag.edges.find((e) => e.id === selectedEdgeId) ?? null,
+    [activeDag.edges, selectedEdgeId]
   );
 
   const compiled = useMemo(() => compileDagToAgenticSpec(activeDag), [activeDag]);
@@ -470,6 +476,7 @@ export default function App() {
             flowEdges={flowEdges}
             runInput={runInput}
             selectedNode={selectedNode}
+            selectedEdge={selectedEdge}
             layoutDir={layoutDir}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
@@ -478,6 +485,20 @@ export default function App() {
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onSelectNode={setSelectedNodeId}
+            onSelectEdge={setSelectedEdgeId}
+            onUpdateEdgeLabel={(edgeId, label) =>
+              commitDag((prev) => ({
+                ...prev,
+                edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, label } : e)),
+              }))
+            }
+            onDeleteEdge={(edgeId) => {
+              commitDag((prev) => ({
+                ...prev,
+                edges: prev.edges.filter((e) => e.id !== edgeId),
+              }));
+              setSelectedEdgeId(null);
+            }}
             onAddNode={handleAddNode}
             onDuplicateNode={handleDuplicateNode}
             onAutoLayout={handleAutoLayout}

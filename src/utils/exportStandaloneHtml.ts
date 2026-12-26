@@ -4,11 +4,16 @@ import type { CompiledNetworkJson, CompiledNetworkManifest } from "../compiler/s
  * Generates a self-contained static HTML page embedding the compiled network
  * and a minimal browser-native Open Agentic Web runner.
  */
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 export function buildStandaloneHtml(
   manifest: CompiledNetworkManifest,
   network: CompiledNetworkJson
 ): string {
-  const safeName = network.name.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const safeName = escapeHtml(network.name);
+  const safeDesc = escapeHtml(network.description);
   const serialized = JSON.stringify({ manifest, network }, null, 2).replace(/<\//g, "<\\/");
 
   return `<!doctype html>
@@ -30,7 +35,7 @@ export function buildStandaloneHtml(
 <body>
   <div class="wrap">
     <h1>${safeName}</h1>
-    <p>${network.description}</p>
+    <p>${safeDesc}</p>
     <label>Goal / Query</label>
     <textarea id="prompt" rows="3" placeholder="Enter your query..."></textarea>
     <label>Optional BYOK API Key (OpenAI-compatible / OpenRouter / NVIDIA)</label>

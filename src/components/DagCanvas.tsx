@@ -13,12 +13,12 @@ import {
   type Node,
   type NodeChange,
 } from "@xyflow/react";
-import { ArrowDownUp, LayoutGrid, Map as MapIcon, Plus, Redo2, RotateCcw, Undo2 } from "lucide-react";
+import { ArrowDownUp, LayoutGrid, Map as MapIcon, Plus, Redo2, RotateCcw, Trash2, Undo2 } from "lucide-react";
 import { AgentNodeCard } from "./AgentNodeCard";
 import { NodeInspectorPanel } from "./NodeInspectorPanel";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import type { AgentDagNode, AgentNodeKind } from "../types/dag";
+import type { AgentDagEdge, AgentDagNode, AgentNodeKind } from "../types/dag";
 
 const NODE_TYPES = {
   trigger: AgentNodeCard,
@@ -36,6 +36,7 @@ interface DagCanvasProps {
   flowEdges: Edge[];
   runInput: string;
   selectedNode: AgentDagNode | null;
+  selectedEdge: AgentDagEdge | null;
   layoutDir: "LR" | "TB";
   canUndo: boolean;
   canRedo: boolean;
@@ -44,6 +45,9 @@ interface DagCanvasProps {
   onEdgesChange: (changes: EdgeChange[]) => void;
   onConnect: (connection: Connection) => void;
   onSelectNode: (nodeId: string | null) => void;
+  onSelectEdge: (edgeId: string | null) => void;
+  onUpdateEdgeLabel: (edgeId: string, label: string) => void;
+  onDeleteEdge: (edgeId: string) => void;
   onAddNode: (kind?: AgentNodeKind, label?: string, position?: { x: number; y: number }) => void;
   onDuplicateNode: (node: AgentDagNode) => void;
   onAutoLayout: () => void;
@@ -61,6 +65,7 @@ function DagCanvasInner({
   flowEdges,
   runInput,
   selectedNode,
+  selectedEdge,
   layoutDir,
   canUndo,
   canRedo,
@@ -69,6 +74,9 @@ function DagCanvasInner({
   onEdgesChange,
   onConnect,
   onSelectNode,
+  onSelectEdge,
+  onUpdateEdgeLabel,
+  onDeleteEdge,
   onAddNode,
   onDuplicateNode,
   onAutoLayout,
@@ -125,8 +133,18 @@ function DagCanvasInner({
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            onNodeClick={(_, node) => onSelectNode(node.id)}
-            onPaneClick={() => onSelectNode(null)}
+            onNodeClick={(_, node) => {
+              onSelectEdge(null);
+              onSelectNode(node.id);
+            }}
+            onEdgeClick={(_, edge) => {
+              onSelectNode(null);
+              onSelectEdge(edge.id);
+            }}
+            onPaneClick={() => {
+              onSelectNode(null);
+              onSelectEdge(null);
+            }}
             snapToGrid
             snapGrid={[16, 16]}
             deleteKeyCode={["Backspace", "Delete"]}
@@ -197,6 +215,28 @@ function DagCanvasInner({
                 <MapIcon className="w-3.5 h-3.5" />
               </Button>
             </Panel>
+            {selectedEdge && (
+              <Panel
+                position="bottom-center"
+                className="flex items-center gap-2 rounded-sm border-2 border-fuchsia-500 bg-[#1A1A1E] px-3 py-1.5 shadow-[3px_3px_0px_#09090b]"
+              >
+                <span className="text-[11px] font-semibold text-fuchsia-300">Edge Label</span>
+                <Input
+                  value={selectedEdge.label ?? ""}
+                  onChange={(e) => onUpdateEdgeLabel(selectedEdge.id, e.target.value)}
+                  placeholder="e.g. 1st-order"
+                  className="h-7 w-40 text-xs"
+                />
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => onDeleteEdge(selectedEdge.id)}
+                  title="Delete edge"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
+              </Panel>
+            )}
           </ReactFlow>
         </div>
 
