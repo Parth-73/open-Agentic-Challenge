@@ -1,67 +1,42 @@
 <img width="1672" height="941" alt="ResourceOS Agentic Network View" src="https://github.com/user-attachments/assets/dfa429c1-df31-4be0-bcf1-c66f84ef224a" />
-# open-Agentic-Challenge
-# ResourceOS
-### The Open Internet of Shared Resources
 
-**Concept**
+# Open Agentic DAG Studio
+### Browser-Native Visual Agentic Workflow Builder & Open Agentic Web Runtime
 
-ResourceOS is a decentralised, agent-driven resource discovery and coordination network that connects individuals, businesses, universities, research institutions and organisations possessing underutilised resources with those who need them.
+Built for the **Open Agentic Web Challenge**, **Open Agentic DAG Studio** lets anyone turn a natural-language goal into a connected multi-agent DAG, run it **100% in the browser** with Bring-Your-Own-Key (BYOK) LLM routing (**Mozilla Otari**, **OpenRouter**, **OpenAI-compatible**, or **local Ollama**), connect peer agentic websites by URL, and export conforming Open Agentic Web specifications (`agent-manifest.json` + `.network.json`).
 
-Across the world, valuable resources such as GPU computing infrastructure, scientific equipment, laboratories, manufacturing machinery, vehicles and storage facilities often remain underutilised. Meanwhile, startups, researchers, students and smaller organisations struggle to access these resources because of cost, limited availability and fragmented discovery systems.
+---
 
-ResourceOS aims to bridge this gap by transforming independently operated websites into an interconnected ecosystem of autonomous resource-provider agents.
+### Showcase Templates Included
+1. **Market & Event Causal Watcher:** Tracks public news/events, analyzes 1st-order and 2nd-order consequences, and produces a directional causal summary.
+2. **ResourceOS Coordinator:** Discovers and coordinates independent agentic resource-provider websites (GPUs, labs, 3D printers, CNC machines) via their `agent-manifest.json`, with a human approval gate.
+3. **Flight & Rent Price Watcher:** Monitors fare quotes or neighborhood rent trends and outputs buy/wait recommendations.
 
-### How It Works
+---
 
-Rather than functioning as a conventional centralised marketplace, ResourceOS allows every participating organisation to operate its own agent-enabled website.
+### Open Agentic Web MVP Spec Compliance
+- **Public Manifest:** [`public/agent-manifest.json`](public/agent-manifest.json)
+- **Network Definitions:** [`public/networks/`](public/networks/) (`causal-watcher.network.json`, `resource-os.network.json`, `price-tracker.network.json`)
+- **Browser Runtime:** [`public/runtime/browser-runtime.js`](public/runtime/browser-runtime.js) (exposes `window.OpenAgenticRuntime.runAgentNetwork`)
+- **BYOK Support:** Keys are stored strictly in browser `localStorage` via [`src/runtime/byok.ts`](src/runtime/byok.ts)
 
-Each website publishes its available resources, specifications, availability, pricing and usage policies through a discoverable agent interface.
+---
 
-The ResourceOS platform acts as a discovery and coordination layer that:
+### Quick Start
 
-1. **Understands Requirements:** Converts natural-language requests into structured resource requirements.
-2. **Discovers Providers:** Identifies independent websites and their available resources through agent discovery.
-3. **Coordinates Agents:** Communicates with provider agents to retrieve availability, specifications and conditions.
-4. **Matches Resources:** Evaluates compatibility, cost, location and scheduling constraints.
-5. **Negotiates & Reserves:** Initiates reservation requests and coordinates agreements with providers, subject to human approval.
-6. **Adapts Dynamically:** Discovers alternatives when resources become unavailable or requirements change.
+```bash
+npm install
+npm run dev
+```
 
-### Example Use Case
+Open the local URL printed by Vite (default `http://localhost:5173`):
+1. Pick a template or enter a goal and click **Build DAG**.
+2. Click any node to edit its instructions, kind, or peer manifest URL, or drag to connect edges.
+3. Click **Run in Browser** (works out of the box in Demo mode, or configure **BYOK Keys** for Mozilla Otari / OpenRouter / Ollama).
+4. Inspect stage-by-stage results in **Causal & Output View**, run history in **Airflow Run Grid**, or download `agent-manifest.json` and `.network.json` from **Open Agentic Spec (.json)**.
 
-A startup wants to manufacture a robotic prototype but cannot afford its own infrastructure.
+### Production Build
 
-It submits a request to ResourceOS for a 3D printer, CNC machine, electronics laboratory and GPU workstation within a specified budget.
-
-ResourceOS independently discovers four different provider websites, communicates with their agents, checks availability, requests quotations and coordinates a feasible schedule.
-
-The startup receives a consolidated proposal without manually searching for or contacting each organisation.
-
-### Core Resource Categories
-
-- **Computing:** GPUs, CPUs, servers and cloud infrastructure.
-- **Scientific:** Microscopes, testing equipment and research laboratories.
-- **Industrial:** CNC machines, 3D printers and manufacturing facilities.
-- **Infrastructure:** Classrooms, meeting spaces and warehouses.
-- **Logistics:** Vehicles, storage and transportation facilities.
-
-### Technical Architecture
-
-ResourceOS will consist of independently hosted, agent-enabled websites rather than a single centralised resource database.
-
-The proposed architecture includes:
-- React and Tailwind CSS for the frontend.
-- Node.js for backend services.
-- Python and LangGraph for agent orchestration.
-- PostgreSQL for resource and reservation data.
-- Standardised agent discovery and communication interfaces.
-- Independent provider databases and access-control mechanisms.
-
-Each provider retains control over its resources, data, credentials and reservation policies.
-
-### Innovation & Impact
-
-ResourceOS goes beyond conventional resource-sharing marketplaces by introducing an interoperable agentic-web ecosystem in which independently operated websites can discover, communicate, negotiate and coordinate without surrendering control to a central platform.
-
-It can improve resource utilisation, reduce infrastructure costs, enable research collaboration and provide smaller organisations with access to facilities they could not otherwise afford.
-
-**Vision:** Make every underutilised resource discoverable and accessible through an open, interconnected network of autonomous agents.
+```bash
+npm run build
+```

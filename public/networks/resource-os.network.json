@@ -1,0 +1,26 @@
+{
+  "id": "resource-os",
+  "name": "ResourceOS Coordinator",
+  "description": "Decentralised resource discovery and coordination across peer agentic websites.",
+  "front_agent": "requirement_parser",
+  "agents": {
+    "requirement_parser": {
+      "kind": "causal_agent",
+      "instructions": "Convert natural-language resource requests into structured specs, budget, and schedule.",
+      "tools": ["peer_provider_query"],
+      "downstream": ["peer_provider_query"]
+    },
+    "peer_provider_query": {
+      "kind": "peer_agentic_site",
+      "instructions": "Query peer agentic websites via their public agent-manifest.json for availability and quotes.",
+      "tools": ["proposal_builder"],
+      "downstream": ["proposal_builder"]
+    },
+    "proposal_builder": {
+      "kind": "output",
+      "instructions": "Rank compatible providers and present a consolidated reservation proposal for human approval.",
+      "tools": [],
+      "downstream": []
+    }
+  }
+}

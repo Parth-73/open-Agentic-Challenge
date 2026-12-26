@@ -1,0 +1,26 @@
+{
+  "id": "price-tracker",
+  "name": "Flight & Rent Price Watcher",
+  "description": "Monitors route fares or neighborhood rent trends and flags optimal booking or lease windows.",
+  "front_agent": "signal_fetch",
+  "agents": {
+    "signal_fetch": {
+      "kind": "data_fetch",
+      "instructions": "Normalize incoming fare quotes or neighborhood rent listings into comparable price points.",
+      "tools": ["trend_analyzer"],
+      "downstream": ["trend_analyzer"]
+    },
+    "trend_analyzer": {
+      "kind": "causal_agent",
+      "instructions": "Compare current prices against seasonal baselines and identify demand drivers.",
+      "tools": ["alert_summary"],
+      "downstream": ["alert_summary"]
+    },
+    "alert_summary": {
+      "kind": "output",
+      "instructions": "Output a clear buy/wait recommendation, target price threshold, and risk notes.",
+      "tools": [],
+      "downstream": []
+    }
+  }
+}

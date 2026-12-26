@@ -1,0 +1,30 @@
+{
+  "spec_version": "0.3-mvp",
+  "site_name": "Open Agentic DAG Studio",
+  "description": "Browser-native causal & agentic workflow studio with Market Causal Watcher, ResourceOS Coordinator, and Price Watcher networks.",
+  "runtime": "/runtime/browser-runtime.js",
+  "byok_supported": true,
+  "networks": [
+    {
+      "id": "causal-watcher",
+      "name": "Market & Event Causal Watcher",
+      "description": "Tracks public news/events, analyzes 1st and 2nd-order consequences, and updates predictions in-browser.",
+      "network_file": "/networks/causal-watcher.network.json",
+      "front_agent": "event_intake"
+    },
+    {
+      "id": "resource-os",
+      "name": "ResourceOS Coordinator",
+      "description": "Discovers and coordinates independent agentic resource-provider websites via URL.",
+      "network_file": "/networks/resource-os.network.json",
+      "front_agent": "requirement_parser"
+    },
+    {
+      "id": "price-tracker",
+      "name": "Flight & Rent Price Watcher",
+      "description": "Monitors route fares or neighborhood rent trends and flags optimal booking or lease windows.",
+      "network_file": "/networks/price-tracker.network.json",
+      "front_agent": "signal_fetch"
+    }
+  ]
+}
