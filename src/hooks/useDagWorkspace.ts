@@ -315,10 +315,10 @@ export function useDagWorkspace() {
     setLogs([]);
   };
 
-  const handleImportBundle = (jsonText: string) => {
+  const handleImportBundle = (jsonText: string): boolean => {
     try {
       const net = parseNetworkJson(jsonText);
-      if (!net) return;
+      if (!net) return false;
 
       const nodes: AgentDagNode[] = Object.entries(net.agents).map(([id, agent]) => {
         const kind = agent.kind as AgentNodeKind;
@@ -359,8 +359,10 @@ export function useDagWorkspace() {
       setDagKey(`imp_${Date.now()}`);
       setSelectedNodeId(null);
       setLogs([]);
+      setRunInput(net.description || "");
+      return true;
     } catch {
-      // Ignore invalid JSON imports
+      return false;
     }
   };
 

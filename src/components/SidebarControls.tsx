@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import { Globe, GripVertical, Sparkles, Upload } from "lucide-react";
 import type { TemplatePreset } from "../data/templates";
 import type { AgentNodeKind } from "../types/dag";
@@ -23,7 +23,7 @@ interface SidebarControlsProps {
   onSelectTemplate: (tpl: TemplatePreset) => void;
   onGenerateDag: (prompt: string) => void;
   onAddPeerSite: (url: string) => void;
-  onImportBundle: (jsonText: string) => void;
+  onImportBundle: (jsonText: string) => boolean;
 }
 
 export function SidebarControls({
@@ -37,6 +37,8 @@ export function SidebarControls({
 }: SidebarControlsProps) {
   const [prompt, setPrompt] = useState("");
   const [peerUrl, setPeerUrl] = useState("");
+  const [importMessage, setImportMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleDragStart = (event: DragEvent<HTMLDivElement>, kind: AgentNodeKind, label: string) => {
     event.dataTransfer.setData("application/agent-node-kind", kind);
@@ -48,9 +50,20 @@ export function SidebarControls({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") {
-        onImportBundle(reader.result);
+      if (typeof reader.result !== "string") {
+        setImportMessage({ ok: false, text: "Import failed: file could not be read." });
+        return;
       }
+      const imported = onImportBundle(reader.result);
+      setImportMessage(
+        imported
+          ? { ok: true, text: `Imported network "${file.name}".` }
+          : { ok: false, text: `Import failed: "${file.name}" is not a valid network JSON.` }
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    };
+    reader.onerror = () => {
+      setImportMessage({ ok: false, text: `Import failed: could not read "${file.name}".` });
     };
     reader.readAsText(file);
   };
@@ -64,6 +77,7 @@ export function SidebarControls({
             <Upload className="w-3 h-3" />
             Import JSON
             <input
+              ref={fileInputRef}
               type="file"
               accept=".json"
               className="hidden"
@@ -71,6 +85,16 @@ export function SidebarControls({
             />
           </label>
         </div>
+        {importMessage && (
+          <p
+            role="status"
+            className={`text-[11px] font-mono break-words ${
+              importMessage.ok ? "text-lime-300" : "text-rose-300"
+            }`}
+          >
+            {importMessage.text}
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-1.5">
           {PALETTE_ITEMS.map((item) => (
             <div
