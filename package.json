@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "npm run build:runtime && tsc && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:runtime": "node scripts/build-runtime.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.4.2",

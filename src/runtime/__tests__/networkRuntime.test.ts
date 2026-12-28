@@ -1,0 +1,180 @@
+import { describe, expect, it, vi } from "vitest";
+import { orderAgents, runAgentNetwork, type AgentNetwork } from "../networkRuntime";
+import type { ByokConfig } from "../byok";
+
+const NETWORK: AgentNetwork = {
+  id: "demo-net",
+  name: "Demo",
+  front_agent: "a",
+  agents: {
+    a: { instructions: "Intake", kind: "trigger", downstream: ["b", "c"] },
+    b: { instructions: "Left branch", kind: "causal_agent", downstream: ["d"] },
+    c: { instructions: "Right branch", kind: "causal_agent", downstream: ["d"] },
+    d: { instructions: "Synthesize", kind: "output" },
+  },
+};
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("networkRuntime", () => {
+  it("orders agents topologically with front_agent first", () => {
+    const ordered = orderAgents(NETWORK);
+    expect(ordered[0]).toBe("a");
+    expect(ordered[ordered.length - 1]).toBe("d");
+    expect(ordered.indexOf("b")).toBeLessThan(ordered.indexOf("d"));
+    expect(ordered.indexOf("c")).toBeLessThan(ordered.indexOf("d"));
+  });
+
+  it("appends cyclic agents instead of hanging", () => {
+    const cyclic: AgentNetwork = {
+      id: "cycle",
+      front_agent: "a",
+      agents: {
+        a: { instructions: "A", downstream: ["b"] },
+        b: { instructions: "B", downstream: ["a"] },
+      },
+    };
+    expect(orderAgents(cyclic).sort()).toEqual(["a", "b"]);
+  });
+
+  it("resolves relative network_file against the manifest URL and runs in demo mode", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://site.test/agent-manifest.json") {
+        return jsonResponse({
+          site_name: "Peer Site",
+          networks: [{ id: "demo-net", network_file: "/networks/demo.network.json" }],
+        });
+      }
+      if (url === "https://site.test/networks/demo.network.json") {
+        return jsonResponse(NETWORK);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "hello",
+      { provider: "demo" },
+      null,
+      { fetchImpl }
+    );
+
+    expect(result.site).toBe("Peer Site");
+    expect(result.trace.map((t) => t.agentId)).toEqual(orderAgents(NETWORK));
+    expect(result.trace).toHaveLength(4);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes upstream outputs into downstream LLM prompts and uses provider endpoint", async () => {
+    const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    let call = 0;
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/agent-manifest.json")) {
+        return jsonResponse({
+          site_name: "Local",
+          networks: [{ id: "demo-net", network_file: "/demo.network.json" }],
+        });
+      }
+      if (url.endsWith("/demo.network.json")) {
+        return jsonResponse({
+          id: "demo-net",
+          front_agent: "a",
+          agents: {
+            a: { instructions: "Intake", downstream: ["b"] },
+            b: { instructions: "Analyze" },
+          },
+        });
+      }
+      if (url === "https://api.example.test/v1/chat/completions") {
+        bodies.push(JSON.parse(String(init?.body)));
+        call += 1;
+        return jsonResponse({
+          choices: [{ message: { content: `reply-${call}` } }],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const byok: ByokConfig = {
+      provider: "openai",
+      apiKey: "sk-test",
+      baseUrl: "https://api.example.test/v1",
+      model: "test-model",
+    };
+
+    const result = await runAgentNetwork("/agent-manifest.json", "question", byok, null, {
+      fetchImpl,
+    });
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].messages[1].content).toContain("question");
+    expect(bodies[1].messages[1].content).toContain("[a]: reply-1");
+    expect(result.trace[1].output).toBe("reply-2");
+    expect(result.finalOutput).toBe("reply-2");
+  });
+
+  it("times out hung requests", async () => {
+    const fetchImpl = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      runAgentNetwork("/agent-manifest.json", "q", { provider: "demo" }, null, {
+        fetchImpl,
+        timeoutMs: 10,
+      })
+    ).rejects.toThrow(/timed out after 10ms/);
+  });
+
+  it("throws when no matching network exists in the manifest", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ site_name: "Empty", networks: [] })
+    ) as unknown as typeof fetch;
+
+    await expect(
+      runAgentNetwork("/agent-manifest.json", "q", { provider: "demo" }, null, { fetchImpl })
+    ).rejects.toThrow(/No matching network/);
+  });
+
+  it("throws when BYOK LLM returns an error status", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith("/agent-manifest.json")) {
+        return jsonResponse({
+          site_name: "Local",
+          networks: [{ id: "n", network_file: "/n.network.json" }],
+        });
+      }
+      if (url.endsWith("/n.network.json")) {
+        return jsonResponse({
+          id: "n",
+          front_agent: "a",
+          agents: { a: { instructions: "Intake" } },
+        });
+      }
+      return jsonResponse({ error: "bad key" }, 401);
+    }) as unknown as typeof fetch;
+
+    const byok: ByokConfig = {
+      provider: "openai",
+      apiKey: "bad",
+      baseUrl: "https://api.example.test/v1",
+      model: "m",
+    };
+
+    await expect(
+      runAgentNetwork("/agent-manifest.json", "q", byok, null, { fetchImpl })
+    ).rejects.toThrow(/BYOK LLM error \(401\)/);
+  });
+});

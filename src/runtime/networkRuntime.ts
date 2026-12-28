@@ -1,0 +1,292 @@
+import type { ByokConfig } from "./byok";
+import { resolveChatEndpoint } from "./byok";
+
+/**
+ * Standalone Open Agentic Web runtime.
+ *
+ * Loads a site's public `agent-manifest.json` and `<network>.network.json`,
+ * then executes the agent graph entirely in the browser using BYOK or a
+ * deterministic offline fallback. Kept dependency-free so it can be bundled
+ * into `public/runtime/browser-runtime.js` and embedded in exported sites.
+ */
+
+export interface AgentNetworkAgent {
+  instructions: string;
+  kind?: string;
+  tools?: string[];
+  downstream?: string[];
+  peer_manifest_url?: string;
+}
+
+export interface AgentNetwork {
+  id: string;
+  name?: string;
+  description?: string;
+  front_agent: string;
+  agents: Record<string, AgentNetworkAgent>;
+}
+
+export interface AgentManifest {
+  spec_version?: string;
+  site_name?: string;
+  networks?: Array<{
+    id: string;
+    network_file: string;
+    front_agent?: string;
+  }>;
+}
+
+export interface NetworkTraceEntry {
+  agentId: string;
+  kind?: string;
+  output: string;
+  durationMs: number;
+}
+
+export interface NetworkRunResult {
+  status: "completed";
+  site: string;
+  network: string;
+  trace: NetworkTraceEntry[];
+  finalOutput: string;
+}
+
+export interface RunNetworkOptions {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+
+class TimeoutError extends Error {
+  constructor(url: string, timeoutMs: number) {
+    super(`Request to ${url} timed out after ${timeoutMs}ms`);
+    this.name = "TimeoutError";
+  }
+}
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  input: string,
+  init: RequestInit,
+  timeoutMs: number,
+  outerSignal?: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onAbort = () => controller.abort();
+  outerSignal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    const res = await fetchImpl(input, { ...init, signal: controller.signal });
+    return res;
+  } catch (err) {
+    if (timedOut) throw new TimeoutError(input, timeoutMs);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outerSignal?.removeEventListener("abort", onAbort);
+  }
+}
+
+function resolveAgainstBase(url: string, base: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  try {
+    return new URL(url, base).toString();
+  } catch {
+    return url;
+  }
+}
+
+function documentBase(): string {
+  if (typeof location !== "undefined" && location.href) return location.href;
+  return "http://localhost/";
+}
+
+/**
+ * Deterministic topological order (Kahn). Nodes participating in cycles are
+ * appended at the end so a malformed network still produces partial output
+ * instead of hanging.
+ */
+export function orderAgents(network: AgentNetwork): string[] {
+  const ids = Object.keys(network.agents);
+  const byId = new Set(ids);
+  const inDegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+
+  for (const id of ids) {
+    inDegree.set(id, 0);
+    adj.set(id, []);
+  }
+  for (const id of ids) {
+    const downstream = network.agents[id].downstream ?? [];
+    for (const target of downstream) {
+      if (!byId.has(target)) continue;
+      adj.get(id)!.push(target);
+      inDegree.set(target, (inDegree.get(target) ?? 0) + 1);
+    }
+  }
+
+  // Start from front_agent when possible for stable tie-breaking.
+  const roots = ids.filter((id) => (inDegree.get(id) ?? 0) === 0);
+  const front = network.front_agent;
+  const queue = roots.includes(front)
+    ? [front, ...roots.filter((id) => id !== front)]
+    : roots;
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(id);
+    for (const next of adj.get(id) ?? []) {
+      const deg = (inDegree.get(next) ?? 0) - 1;
+      inDegree.set(next, deg);
+      if (deg === 0) queue.push(next);
+    }
+  }
+
+  for (const id of ids) {
+    if (!seen.has(id)) ordered.push(id);
+  }
+  return ordered;
+}
+
+function buildUpstreamContext(network: AgentNetwork, agentId: string, outputs: Map<string, string>): string {
+  const parts: string[] = [];
+  for (const [sourceId, source] of Object.entries(network.agents)) {
+    if ((source.downstream ?? []).includes(agentId)) {
+      const out = outputs.get(sourceId);
+      if (out) parts.push(`[${sourceId}]: ${out}`);
+    }
+  }
+  return parts.join("\n\n");
+}
+
+export async function runAgentNetwork(
+  manifestUrl: string,
+  inputPrompt: string,
+  byokConfig: Partial<ByokConfig> | null = { provider: "demo" },
+  networkId: string | null = null,
+  options: RunNetworkOptions = {}
+): Promise<NetworkRunResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+  const base = documentBase();
+
+  const manifestRes = await fetchWithTimeout(fetchImpl, manifestUrl, {}, timeoutMs, options.signal);
+  if (!manifestRes.ok) {
+    throw new Error(`Failed to load agent manifest from ${manifestUrl}`);
+  }
+  const manifest = (await manifestRes.json()) as AgentManifest;
+  const networks = manifest.networks ?? [];
+  const targetNetworkMeta =
+    (networkId ? networks.find((n) => n.id === networkId) : networks[0]) ?? null;
+
+  if (!targetNetworkMeta) {
+    throw new Error("No matching network found in agent-manifest.json");
+  }
+
+  const networkUrl = resolveAgainstBase(targetNetworkMeta.network_file, resolveAgainstBase(manifestUrl, base));
+  const netRes = await fetchWithTimeout(fetchImpl, networkUrl, {}, timeoutMs, options.signal);
+  if (!netRes.ok) {
+    throw new Error(`Failed to load network file: ${targetNetworkMeta.network_file}`);
+  }
+  const network = (await netRes.json()) as AgentNetwork;
+  const agents = network.agents ?? {};
+  if (!network.front_agent || Object.keys(agents).length === 0) {
+    throw new Error("Network definition has no agents or front_agent");
+  }
+
+  const orderedIds = orderAgents(network);
+  const outputs = new Map<string, string>();
+  const trace: NetworkTraceEntry[] = [];
+  let context = String(inputPrompt ?? "");
+
+  for (const agentId of orderedIds) {
+    const agent = agents[agentId];
+    if (!agent) continue;
+
+    const started = Date.now();
+    let output = "";
+
+    if (agent.peer_manifest_url) {
+      try {
+        const peerUrl = resolveAgainstBase(agent.peer_manifest_url, base);
+        const peerRes = await fetchWithTimeout(fetchImpl, peerUrl, {}, timeoutMs, options.signal);
+        if (peerRes.ok) {
+          const peerManifest = (await peerRes.json()) as AgentManifest;
+          output += `[Peer: ${peerManifest.site_name ?? agent.peer_manifest_url}] ${(peerManifest.networks ?? []).length} network(s). `;
+        }
+      } catch {
+        output += `[Peer unreachable: ${agent.peer_manifest_url}] `;
+      }
+    }
+
+    const upstream = buildUpstreamContext(network, agentId, outputs);
+    const userContent = [context, upstream ? `Upstream Context:\n${upstream}` : ""]
+      .filter(Boolean)
+      .join("\n\n");
+
+    if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
+      output += `[Demo Runtime] ${agentId}: ${agent.instructions}`;
+    } else {
+      const config: ByokConfig = {
+        provider: byokConfig.provider ?? "openai",
+        apiKey: byokConfig.apiKey ?? "",
+        baseUrl: byokConfig.baseUrl,
+        model: byokConfig.model ?? "gpt-4o-mini",
+      };
+      const endpoint = resolveChatEndpoint(config);
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (config.apiKey.trim()) {
+        headers["Authorization"] = `Bearer ${config.apiKey.trim()}`;
+      }
+      const llmRes = await fetchWithTimeout(
+        fetchImpl,
+        endpoint,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: config.model,
+            messages: [
+              { role: "system", content: agent.instructions },
+              { role: "user", content: userContent },
+            ],
+            temperature: 0.3,
+          }),
+        },
+        timeoutMs,
+        options.signal
+      );
+      if (!llmRes.ok) {
+        throw new Error(`BYOK LLM error (${llmRes.status}) at agent "${agentId}"`);
+      }
+      const llmJson = (await llmRes.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      output += llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+    }
+
+    outputs.set(agentId, output);
+    trace.push({ agentId, kind: agent.kind, output, durationMs: Date.now() - started });
+    context = `${context}\n\n[${agentId}]: ${output}`;
+  }
+
+  return {
+    status: "completed",
+    site: manifest.site_name ?? "Open Agentic Site",
+    network: network.id,
+    trace,
+    finalOutput: trace[trace.length - 1]?.output ?? "",
+  };
+}
