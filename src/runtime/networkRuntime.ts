@@ -17,6 +17,8 @@ export interface AgentNetworkAgent {
   tools?: string[];
   downstream?: string[];
   peer_manifest_url?: string;
+  gate_approved?: boolean;
+  max_iterations?: number;
 }
 
 export interface AgentNetwork {
@@ -179,18 +181,24 @@ export async function runAgentNetwork(
     if (!agent) continue;
 
     const started = Date.now();
-    let output = "";
 
+    if (agent.kind === "gate" && agent.gate_approved !== true) {
+      throw new Error(
+        `Approval Gate "${agentId}" blocked execution. Approve the gate in the source DAG to continue.`
+      );
+    }
+
+    let prefix = "";
     if (agent.peer_manifest_url) {
       try {
         const peerUrl = resolveAgainstBase(agent.peer_manifest_url, base);
         const peerRes = await fetchWithTimeout(fetchImpl, peerUrl, {}, timeoutMs, options.signal);
         if (peerRes.ok) {
           const peerManifest = (await peerRes.json()) as AgentManifest;
-          output += `[Peer: ${peerManifest.site_name ?? agent.peer_manifest_url}] ${(peerManifest.networks ?? []).length} network(s). `;
+          prefix += `[Peer: ${peerManifest.site_name ?? agent.peer_manifest_url}] ${(peerManifest.networks ?? []).length} network(s). `;
         }
       } catch {
-        output += `[Peer unreachable: ${agent.peer_manifest_url}] `;
+        prefix += `[Peer unreachable: ${agent.peer_manifest_url}] `;
       }
     }
 
@@ -199,9 +207,10 @@ export async function runAgentNetwork(
       .filter(Boolean)
       .join("\n\n");
 
-    if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
-      output += `[Demo Runtime] ${agentId}: ${agent.instructions}`;
-    } else {
+    const produceOnce = async (promptText: string): Promise<string> => {
+      if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
+        return `[Demo Runtime] ${agentId}: ${agent.instructions}`;
+      }
       const config: ByokConfig = {
         provider: byokConfig.provider ?? "openai",
         apiKey: byokConfig.apiKey ?? "",
@@ -223,7 +232,7 @@ export async function runAgentNetwork(
             model: config.model,
             messages: [
               { role: "system", content: agent.instructions },
-              { role: "user", content: userContent },
+              { role: "user", content: promptText },
             ],
             temperature: 0.3,
           }),
@@ -237,7 +246,31 @@ export async function runAgentNetwork(
       const llmJson = (await llmRes.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
-      output += llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+      return llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+    };
+
+    let output = prefix;
+    if (agent.kind === "loop") {
+      const rawIterations = agent.max_iterations ?? 2;
+      const maxIterations = Math.min(
+        5,
+        Math.max(1, Number.isFinite(rawIterations) ? Math.round(rawIterations) : 2)
+      );
+      const parts: string[] = [];
+      let previous = "";
+      for (let i = 1; i <= maxIterations; i++) {
+        const prompt =
+          i === 1
+            ? userContent
+            : `${userContent}\n\nPrevious iteration output:\n${previous}\n\nRefine or continue the solution.`;
+        const out = await produceOnce(prompt);
+        if (i > 1 && out === previous) break;
+        parts.push(`[Iteration ${i}/${maxIterations}]\n${out}`);
+        previous = out;
+      }
+      output += parts.join("\n\n");
+    } else {
+      output += await produceOnce(userContent);
     }
 
     outputs.set(agentId, output);

@@ -92,6 +92,9 @@ const RUNNER_SCRIPT = String.raw`
         var id = ordered[i];
         var agent = agents[id];
         if (!agent) continue;
+        if (agent.kind === "gate" && agent.gate_approved !== true) {
+          throw new Error("Approval Gate \"" + id + "\" blocked execution.");
+        }
         var upstream = [];
         Object.keys(agents).forEach(function (source) {
           if ((agents[source].downstream || []).indexOf(id) >= 0 && outputs[source]) {
@@ -99,11 +102,25 @@ const RUNNER_SCRIPT = String.raw`
           }
         });
         var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "");
+        var produceOnce = function (promptText) {
+          if (!key) return Promise.resolve("[Offline Demo] " + id + ": " + agent.instructions);
+          return callLLM(cfg, agent.instructions || id, promptText);
+        };
         var output;
-        if (!key) {
-          output = "[Offline Demo] " + id + ": " + agent.instructions;
+        if (agent.kind === "loop") {
+          var maxIterations = Math.min(5, Math.max(1, Math.round(Number(agent.max_iterations) || 2)));
+          var parts = [];
+          var previous = "";
+          for (var iter = 1; iter <= maxIterations; iter++) {
+            var loopPrompt = iter === 1 ? userPrompt : userPrompt + "\n\nPrevious iteration output:\n" + previous + "\n\nRefine or continue the solution.";
+            var iterationOutput = await produceOnce(loopPrompt);
+            if (iter > 1 && iterationOutput === previous) break;
+            parts.push("[Iteration " + iter + "/" + maxIterations + "]\n" + iterationOutput);
+            previous = iterationOutput;
+          }
+          output = parts.join("\n\n");
         } else {
-          output = await callLLM(cfg, agent.instructions || id, userPrompt);
+          output = await produceOnce(userPrompt);
         }
         outputs[id] = output;
         lines.push("[" + id + "]\n" + output);

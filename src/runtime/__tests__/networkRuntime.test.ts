@@ -178,3 +178,93 @@ describe("networkRuntime", () => {
     ).rejects.toThrow(/BYOK LLM error \(401\)/);
   });
 });
+
+describe("networkRuntime gate and loop", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "m",
+  };
+
+  function mockNetworkFetch(agentDefs: AgentNetwork["agents"], llm: typeof fetch) {
+    return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://site.test/agent-manifest.json") {
+        return jsonResponse({
+          site_name: "Site",
+          networks: [{ id: "n", network_file: "/n.network.json" }],
+        });
+      }
+      if (url === "https://site.test/n.network.json") {
+        return jsonResponse({ id: "n", front_agent: Object.keys(agentDefs)[0], agents: agentDefs });
+      }
+      return llm(input, init);
+    }) as unknown as typeof fetch;
+  }
+
+  it("blocks execution at an unapproved gate", async () => {
+    const fetchImpl = mockNetworkFetch(
+      { g: { instructions: "check", kind: "gate", gate_approved: false } },
+      (async () => jsonResponse({})) as unknown as typeof fetch
+    );
+    await expect(
+      runAgentNetwork("https://site.test/agent-manifest.json", "q", byok, null, { fetchImpl })
+    ).rejects.toThrow(/Approval Gate "g" blocked/);
+  });
+
+  it("passes an approved gate and iterates loop nodes", async () => {
+    let loopCalls = 0;
+    const llm = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.messages[0].content === "iterate") {
+        loopCalls += 1;
+        return jsonResponse({ choices: [{ message: { content: `draft-${loopCalls}` } }] });
+      }
+      return jsonResponse({ choices: [{ message: { content: "verified" } }] });
+    }) as unknown as typeof fetch;
+    const fetchImpl = mockNetworkFetch(
+      {
+        g: { instructions: "check", kind: "gate", gate_approved: true, downstream: ["l"] },
+        l: { instructions: "iterate", kind: "loop", max_iterations: 3 },
+      },
+      llm
+    );
+
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl }
+    );
+
+    expect(loopCalls).toBe(3);
+    const loopEntry = result.trace.find((t) => t.agentId === "l");
+    expect(loopEntry?.output).toContain("[Iteration 1/3]");
+    expect(loopEntry?.output).toContain("[Iteration 3/3]");
+    expect(loopEntry?.output).toContain("draft-3");
+  });
+
+  it("stops loop iterations early when output stabilizes", async () => {
+    let loopCalls = 0;
+    const llm = (async () => {
+      loopCalls += 1;
+      return jsonResponse({ choices: [{ message: { content: "same" } }] });
+    }) as unknown as typeof fetch;
+    const fetchImpl = mockNetworkFetch(
+      { l: { instructions: "iterate", kind: "loop", max_iterations: 5 } },
+      llm
+    );
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl }
+    );
+    expect(loopCalls).toBe(2);
+    expect(result.trace[0].output).toContain("[Iteration 1/5]");
+    expect(result.trace[0].output).not.toContain("[Iteration 2/5]");
+  });
+});

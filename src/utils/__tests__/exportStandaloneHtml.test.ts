@@ -119,3 +119,73 @@ describe("buildStandaloneHtml runner", () => {
     expect(run.disabled).toBe(false);
   });
 });
+
+describe("standalone runner gate and loop", () => {
+  function setupRunner(html: string, overrides: Record<string, string> = {}) {
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/);
+    const values: Record<string, string> = {
+      prompt: "go",
+      key: "sk-test",
+      "base-url": "https://api.example.test/v1",
+      model: "m",
+      ...overrides,
+    };
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch![1] },
+      out,
+      run,
+      prompt: { value: values.prompt },
+      key: { value: values.key },
+      "base-url": { value: values["base-url"] },
+      model: { value: values.model },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: `reply-${calls.length}` } }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    new Function("document", "fetch", runnerMatch![1])(doc, mockFetch);
+    return { run, out, calls };
+  }
+
+  function dagWith(kind: "gate" | "loop", data: Record<string, unknown>) {
+    const { manifest, network } = compileDagToAgenticSpec({
+      id: "x",
+      name: "X",
+      description: "X",
+      nodes: [
+        {
+          id: "node",
+          type: kind,
+          position: { x: 0, y: 0 },
+          data: { label: "Node", kind, instructions: "step", status: "idle", ...data },
+        } as never,
+      ],
+      edges: [],
+    });
+    return buildStandaloneHtml(manifest, network);
+  }
+
+  it("blocks an unapproved gate in the exported page", async () => {
+    const { run, out, calls } = setupRunner(dagWith("gate", { gateApproved: false }));
+    await run.onclick!();
+    expect(calls).toHaveLength(0);
+    expect(out.textContent).toContain("Approval Gate");
+    expect(out.textContent).toContain("blocked");
+  });
+
+  it("executes loops with bounded iterations in the exported page", async () => {
+    const { run, out, calls } = setupRunner(dagWith("loop", { maxIterations: 3 }));
+    await run.onclick!();
+    expect(calls).toHaveLength(3);
+    expect(out.textContent).toContain("[Iteration 1/3]");
+    expect(out.textContent).toContain("[Iteration 3/3]");
+  });
+});

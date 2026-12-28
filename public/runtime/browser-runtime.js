@@ -134,25 +134,31 @@
       const agent = agents[agentId];
       if (!agent) continue;
       const started = Date.now();
-      let output = "";
+      if (agent.kind === "gate" && agent.gate_approved !== true) {
+        throw new Error(
+          `Approval Gate "${agentId}" blocked execution. Approve the gate in the source DAG to continue.`
+        );
+      }
+      let prefix = "";
       if (agent.peer_manifest_url) {
         try {
           const peerUrl = resolveAgainstBase(agent.peer_manifest_url, base);
           const peerRes = await fetchWithTimeout(fetchImpl, peerUrl, {}, timeoutMs, options.signal);
           if (peerRes.ok) {
             const peerManifest = await peerRes.json();
-            output += `[Peer: ${peerManifest.site_name ?? agent.peer_manifest_url}] ${(peerManifest.networks ?? []).length} network(s). `;
+            prefix += `[Peer: ${peerManifest.site_name ?? agent.peer_manifest_url}] ${(peerManifest.networks ?? []).length} network(s). `;
           }
         } catch {
-          output += `[Peer unreachable: ${agent.peer_manifest_url}] `;
+          prefix += `[Peer unreachable: ${agent.peer_manifest_url}] `;
         }
       }
       const upstream = buildUpstreamContext(network, agentId, outputs);
       const userContent = [context, upstream ? `Upstream Context:
 ${upstream}` : ""].filter(Boolean).join("\n\n");
-      if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
-        output += `[Demo Runtime] ${agentId}: ${agent.instructions}`;
-      } else {
+      const produceOnce = async (promptText) => {
+        if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
+          return `[Demo Runtime] ${agentId}: ${agent.instructions}`;
+        }
         const config = {
           provider: byokConfig.provider ?? "openai",
           apiKey: byokConfig.apiKey ?? "",
@@ -174,7 +180,7 @@ ${upstream}` : ""].filter(Boolean).join("\n\n");
               model: config.model,
               messages: [
                 { role: "system", content: agent.instructions },
-                { role: "user", content: userContent }
+                { role: "user", content: promptText }
               ],
               temperature: 0.3
             })
@@ -186,7 +192,33 @@ ${upstream}` : ""].filter(Boolean).join("\n\n");
           throw new Error(`BYOK LLM error (${llmRes.status}) at agent "${agentId}"`);
         }
         const llmJson = await llmRes.json();
-        output += llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+        return llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+      };
+      let output = prefix;
+      if (agent.kind === "loop") {
+        const rawIterations = agent.max_iterations ?? 2;
+        const maxIterations = Math.min(
+          5,
+          Math.max(1, Number.isFinite(rawIterations) ? Math.round(rawIterations) : 2)
+        );
+        const parts = [];
+        let previous = "";
+        for (let i = 1; i <= maxIterations; i++) {
+          const prompt = i === 1 ? userContent : `${userContent}
+
+Previous iteration output:
+${previous}
+
+Refine or continue the solution.`;
+          const out = await produceOnce(prompt);
+          if (i > 1 && out === previous) break;
+          parts.push(`[Iteration ${i}/${maxIterations}]
+${out}`);
+          previous = out;
+        }
+        output += parts.join("\n\n");
+      } else {
+        output += await produceOnce(userContent);
       }
       outputs.set(agentId, output);
       trace.push({ agentId, kind: agent.kind, output, durationMs: Date.now() - started });

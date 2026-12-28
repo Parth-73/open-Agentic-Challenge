@@ -160,3 +160,43 @@ describe("specCompiler gate/loop validation", () => {
     expect(result.warnings.some((w) => w.includes("clamped"))).toBe(true);
   });
 });
+
+describe("specCompiler gate/loop metadata", () => {
+  it("compiles gate_approved and clamped max_iterations into network JSON and round-trips via parser", async () => {
+    const { parseNetworkJson } = await import("../parseDag");
+    const dag = {
+      id: "gl",
+      name: "GL",
+      description: "GL",
+      nodes: [
+        {
+          id: "gate",
+          type: "gate" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "Gate", kind: "gate" as const, instructions: "check", status: "idle" as const, gateApproved: true },
+        },
+        {
+          id: "loop",
+          type: "loop" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "Loop", kind: "loop" as const, instructions: "iterate", status: "idle" as const, maxIterations: 9 },
+        },
+      ],
+      edges: [{ id: "e", source: "gate", target: "loop" }],
+    };
+    const { network } = compileDagToAgenticSpec(dag);
+    expect(network.agents.gate.gate_approved).toBe(true);
+    expect(network.agents.loop.max_iterations).toBe(5);
+
+    const parsed = parseNetworkJson(JSON.stringify(network));
+    expect(parsed?.agents.gate.gate_approved).toBe(true);
+    expect(parsed?.agents.loop.max_iterations).toBe(5);
+  });
+
+  it("omits gate/loop metadata for other node kinds", () => {
+    const { network } = compileDagToAgenticSpec(DAG_TEMPLATES[0]);
+    const first = Object.values(network.agents)[0];
+    expect(first.gate_approved).toBeUndefined();
+    expect(first.max_iterations).toBeUndefined();
+  });
+});

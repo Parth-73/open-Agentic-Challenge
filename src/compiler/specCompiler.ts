@@ -27,6 +27,10 @@ export interface CompiledNetworkJson {
       tools: string[];
       downstream: string[];
       peer_manifest_url?: string;
+      /** Gate nodes: downstream execution only proceeds when true. */
+      gate_approved?: boolean;
+      /** Loop nodes: bounded iterations (clamped to 1..5 at runtime). */
+      max_iterations?: number;
     }
   >;
 }
@@ -168,6 +172,12 @@ export function compileDagToAgenticSpec(dag: AgentDagSpec): {
       tools: downstreamById.get(node.id) ?? [],
       downstream: downstreamById.get(node.id) ?? [],
       ...(node.data.peerManifestUrl ? { peer_manifest_url: node.data.peerManifestUrl } : {}),
+      ...(node.data.kind === "gate" && typeof node.data.gateApproved === "boolean"
+        ? { gate_approved: node.data.gateApproved }
+        : {}),
+      ...(node.data.kind === "loop" && typeof node.data.maxIterations === "number"
+        ? { max_iterations: Math.min(5, Math.max(1, Math.round(node.data.maxIterations))) }
+        : {}),
     };
   }
 

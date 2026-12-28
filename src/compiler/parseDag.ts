@@ -169,6 +169,12 @@ export function parseNetworkJson(jsonText: string): CompiledNetworkJson | null {
       ...(typeof rawAgent.peer_manifest_url === "string"
         ? { peer_manifest_url: rawAgent.peer_manifest_url }
         : {}),
+      ...(typeof rawAgent.gate_approved === "boolean"
+        ? { gate_approved: rawAgent.gate_approved }
+        : {}),
+      ...(typeof rawAgent.max_iterations === "number" && Number.isFinite(rawAgent.max_iterations)
+        ? { max_iterations: Math.min(5, Math.max(1, Math.round(rawAgent.max_iterations))) }
+        : {}),
     };
   }
   if (Object.keys(agents).length === 0) return null;
