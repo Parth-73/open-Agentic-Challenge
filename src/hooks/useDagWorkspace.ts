@@ -11,6 +11,7 @@ import {
 } from "@xyflow/react";
 import { DAG_TEMPLATES, type TemplatePreset } from "../data/templates";
 import { compileDagToAgenticSpec, validateDagSpec } from "../compiler/specCompiler";
+import { analyzeDag } from "../compiler/diagnostics";
 import { parseNetworkJson } from "../compiler/parseDag";
 import { dagHistoryReducer } from "../state/dagHistory";
 import {
@@ -75,7 +76,9 @@ export function useDagWorkspace() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [logs, setLogs] = useState<NodeRunLog[]>([]);
   const [runHistory, setRunHistory] = useState<DagRunRecord[]>(() => loadRunHistory());
-  const [activeTab, setActiveTab] = useState<"runs" | "grid" | "spec">("runs");
+  const [activeTab, setActiveTab] = useState<
+    "runs" | "grid" | "spec" | "diagnostics"
+  >("runs");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [watchMode, setWatchMode] = useState(false);
@@ -144,6 +147,7 @@ export function useDagWorkspace() {
 
   const compiled = useMemo(() => compileDagToAgenticSpec(activeDag), [activeDag]);
   const validation = useMemo(() => validateDagSpec(activeDag), [activeDag]);
+  const diagnostics = useMemo(() => analyzeDag(activeDag), [activeDag]);
 
   const flowNodes: Node[] = useMemo(
     () =>
@@ -582,6 +586,7 @@ export function useDagWorkspace() {
     handleRedo,
     compiled,
     validation,
+    diagnostics,
     flowNodes,
     flowEdges,
     onNodesChange,

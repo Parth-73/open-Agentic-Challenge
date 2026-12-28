@@ -82,6 +82,7 @@ export default function App() {
             runHistory={ws.runHistory}
             isRunning={ws.isRunning}
             validation={ws.validation}
+            diagnostics={ws.diagnostics}
             compiled={ws.compiled}
             activeTab={ws.activeTab}
             onTabChange={ws.setActiveTab}
@@ -89,6 +90,7 @@ export default function App() {
             onDownloadText={ws.downloadText}
             onDownloadHtml={ws.handleDownloadHtml}
             onImportRunHistory={ws.handleImportRunHistory}
+            onSelectNode={ws.setSelectedNodeId}
           />
         </section>
       </div>

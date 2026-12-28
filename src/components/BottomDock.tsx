@@ -12,6 +12,7 @@ import type {
 import type { NodeRunLog } from "../runtime/browserRunner";
 import type { AgentDagNode } from "../types/dag";
 import { buildRunReport, formatRunReportMarkdown } from "../utils/runReport";
+import type { DagDiagnostics } from "../compiler/diagnostics";
 
 interface BottomDockProps {
   dagId: string;
@@ -23,9 +24,10 @@ interface BottomDockProps {
   runHistory: DagRunRecord[];
   isRunning: boolean;
   validation: SpecValidationResult;
+  diagnostics: DagDiagnostics;
   compiled: { manifest: CompiledNetworkManifest; network: CompiledNetworkJson };
-  activeTab: "runs" | "grid" | "spec";
-  onTabChange: (tab: "runs" | "grid" | "spec") => void;
+  activeTab: "runs" | "grid" | "spec" | "diagnostics";
+  onTabChange: (tab: "runs" | "grid" | "spec" | "diagnostics") => void;
   onDownloadJson: (filename: string, payload: unknown) => void;
   onDownloadText: (filename: string, content: string, mime: string) => void;
   onDownloadHtml: () => void;
@@ -35,6 +37,7 @@ interface BottomDockProps {
     skipped?: number;
     error?: string;
   };
+  onSelectNode?: (nodeId: string | null) => void;
 }
 
 export function BottomDock({
@@ -47,6 +50,7 @@ export function BottomDock({
   runHistory,
   isRunning,
   validation,
+  diagnostics,
   compiled,
   activeTab,
   onTabChange,
@@ -54,6 +58,7 @@ export function BottomDock({
   onDownloadText,
   onDownloadHtml,
   onImportRunHistory,
+  onSelectNode,
 }: BottomDockProps) {
   const [heightPx, setHeightPx] = useState(224);
   const dragStartY = useRef<number | null>(null);
@@ -120,6 +125,22 @@ export function BottomDock({
             }`}
           >
             Open Agentic Spec (.json)
+          </button>
+          <button
+            type="button"
+            onClick={() => onTabChange("diagnostics")}
+            className={`font-semibold cursor-pointer transition-colors ${
+              activeTab === "diagnostics"
+                ? "text-amber-300"
+                : diagnostics.errors + diagnostics.warnings > 0
+                  ? "text-amber-400/80 hover:text-amber-200"
+                  : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Diagnostics
+            {diagnostics.errors + diagnostics.warnings > 0
+              ? ` (${diagnostics.errors + diagnostics.warnings})`
+              : ""}
           </button>
         </div>
 
@@ -199,7 +220,7 @@ export function BottomDock({
             onExportHistory={onDownloadJson}
             onImportHistory={onImportRunHistory}
           />
-        ) : (
+        ) : activeTab === "spec" ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -247,6 +268,115 @@ export function BottomDock({
             <pre className="font-mono text-[11px] text-zinc-300 whitespace-pre-wrap">
               {JSON.stringify(compiled, null, 2)}
             </pre>
+          </div>
+        ) : (
+          <div className="space-y-3 font-mono text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                {diagnostics.summary.nodeCount} nodes
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                {diagnostics.summary.edgeCount} edges
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                {diagnostics.summary.rootCount} root{diagnostics.summary.rootCount === 1 ? "" : "s"}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                {diagnostics.summary.sinkCount} sink{diagnostics.summary.sinkCount === 1 ? "" : "s"}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                max depth {diagnostics.summary.maxDepth}
+              </span>
+              <span
+                title="Worst-case LLM calls with loop iterations and retries, excluding subtrees blocked by unapproved gates"
+                className="px-1.5 py-0.5 rounded-sm border border-cyan-700 bg-cyan-950/50 text-cyan-300"
+              >
+                ≤ {diagnostics.summary.estimatedLlmCalls} LLM calls
+              </span>
+              {diagnostics.errors > 0 && (
+                <span className="px-1.5 py-0.5 rounded-sm border border-rose-700 bg-rose-950/60 text-rose-300">
+                  {diagnostics.errors} error{diagnostics.errors === 1 ? "" : "s"}
+                </span>
+              )}
+              {diagnostics.warnings > 0 && (
+                <span className="px-1.5 py-0.5 rounded-sm border border-amber-700 bg-amber-950/60 text-amber-300">
+                  {diagnostics.warnings} warning{diagnostics.warnings === 1 ? "" : "s"}
+                </span>
+              )}
+              {diagnostics.infos > 0 && (
+                <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-400">
+                  {diagnostics.infos} info
+                </span>
+              )}
+            </div>
+
+            {diagnostics.summary.criticalPath.length >= 2 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-zinc-500">Critical path:</span>
+                {diagnostics.summary.criticalPath.map((id, index) => (
+                  <span key={id} className="flex items-center gap-1">
+                    {index > 0 && <span className="text-zinc-600">→</span>}
+                    <button
+                      type="button"
+                      onClick={() => onSelectNode?.(id)}
+                      className="px-1.5 py-0.5 rounded-sm border border-fuchsia-700 bg-fuchsia-950/50 text-fuchsia-200 hover:border-fuchsia-400 cursor-pointer"
+                    >
+                      {nodes.find((n) => n.id === id)?.data.label ?? id}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {diagnostics.diagnostics.length === 0 ? (
+              <p className="text-lime-300">
+                No structural issues found. This DAG is ready to run.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {diagnostics.diagnostics.map((diag, index) => {
+                  const severityStyle =
+                    diag.severity === "error"
+                      ? "border-rose-700 bg-rose-950/40 text-rose-200"
+                      : diag.severity === "warning"
+                        ? "border-amber-700 bg-amber-950/40 text-amber-200"
+                        : "border-slate-700 bg-slate-900/70 text-slate-300";
+                  const badgeText =
+                    diag.severity === "error"
+                      ? "ERROR"
+                      : diag.severity === "warning"
+                        ? "WARN"
+                        : "INFO";
+                  return (
+                    <div
+                      key={`${diag.code}-${index}`}
+                      className={`rounded-sm border px-2 py-1.5 flex flex-wrap items-start justify-between gap-2 ${severityStyle}`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="shrink-0 text-[9px] font-bold tracking-wider opacity-80">
+                          {badgeText}
+                        </span>
+                        <span className="break-words">{diag.message}</span>
+                      </div>
+                      {diag.nodeIds && diag.nodeIds.length > 0 && onSelectNode && (
+                        <div className="flex flex-wrap gap-1 shrink-0">
+                          {diag.nodeIds.map((id) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => onSelectNode(id)}
+                              className="px-1.5 py-0.5 rounded-sm border border-current/40 opacity-80 hover:opacity-100 cursor-pointer text-[10px]"
+                            >
+                              {id}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
