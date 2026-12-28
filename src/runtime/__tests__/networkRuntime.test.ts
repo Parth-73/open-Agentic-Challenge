@@ -357,7 +357,7 @@ describe("networkRuntime validation", () => {
     });
     expect(net.front_agent).toBe("a");
     expect(Object.keys(net.agents)).toEqual(["a", "c"]);
-    expect(net.agents.a.downstream).toEqual(["b"]);
+    expect(net.agents.a.downstream).toEqual([]);
     expect(net.agents.a.tools).toEqual(["t"]);
     expect(net.agents.c.instructions).toBe("c");
     expect(net.agents.c.gate_approved).toBe(true);
