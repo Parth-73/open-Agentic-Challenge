@@ -1,3 +1,5 @@
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
+
 export type ByokProvider = "demo" | "nvidia" | "otari" | "openrouter" | "openai" | "ollama";
 
 export interface ByokConfig {
@@ -76,10 +78,17 @@ export function resolveChatEndpoint(config: ByokConfig): string {
   return `${cleanBase}/chat/completions`;
 }
 
+export interface ChatCallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
 export async function callByokChat(
   config: ByokConfig,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  options: ChatCallOptions = {}
 ): Promise<string> {
   if (config.provider === "demo") {
     return `[Demo Mode] Processed "${userPrompt.slice(0, 80)}" using node instructions: ${systemPrompt}`;
@@ -93,18 +102,24 @@ export async function callByokChat(
     headers["Authorization"] = `Bearer ${config.apiKey.trim()}`;
   }
 
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model: config.model,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      temperature: 0.3,
-    }),
-  });
+  const res = await fetchWithTimeout(
+    options.fetchImpl ?? fetch,
+    endpoint,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: config.model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        temperature: 0.3,
+      }),
+    },
+    options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
+    options.signal
+  );
 
   if (!res.ok) {
     const text = await res.text();

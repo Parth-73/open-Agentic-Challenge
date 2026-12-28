@@ -38,3 +38,179 @@ describe("browserRunner", () => {
     expect(generated.description).toBe("Track gold price spikes");
   });
 });
+
+describe("browserRunner hardening", () => {
+  const openaiByok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "test-model",
+  };
+
+  function llmResponse(content: string): Response {
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  function makeChainDag() {
+    return {
+      id: "chain",
+      name: "Chain",
+      description: "chain",
+      nodes: ["a", "b", "c"].map((id) => ({
+        id,
+        type: "causal_agent" as const,
+        position: { x: 0, y: 0 },
+        data: { label: id.toUpperCase(), kind: "causal_agent" as const, instructions: `Step ${id}`, status: "idle" as const },
+      })),
+      edges: [
+        { id: "e1", source: "a", target: "b" },
+        { id: "e2", source: "b", target: "c" },
+      ],
+    };
+  }
+
+  it("runs independent branches concurrently", async () => {
+    const dag = {
+      id: "fan",
+      name: "Fan",
+      description: "fan",
+      nodes: ["root", "left", "right", "join"].map((id) => ({
+        id,
+        type: id === "root" ? ("trigger" as const) : ("causal_agent" as const),
+        position: { x: 0, y: 0 },
+        data: { label: id, kind: "causal_agent" as const, instructions: id, status: "idle" as const },
+      })),
+      edges: [
+        { id: "e1", source: "root", target: "left" },
+        { id: "e2", source: "root", target: "right" },
+        { id: "e3", source: "left", target: "join" },
+        { id: "e4", source: "right", target: "join" },
+      ],
+    };
+
+    let active = 0;
+    let maxActive = 0;
+    const fetchImpl = (async (_input: string | URL | Request) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 15));
+      active -= 1;
+      return llmResponse("ok");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(maxActive).toBeGreaterThanOrEqual(2);
+    expect(logs).toHaveLength(4);
+    expect(logs.every((l) => l.status === "success")).toBe(true);
+    // root runs first, join last
+    expect(logs[0].nodeId).toBe("root");
+    expect(logs[logs.length - 1].nodeId).toBe("join");
+  });
+
+  it("propagates failure to all downstream nodes without executing them", async () => {
+    const dag = makeChainDag();
+    let calls = 0;
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body));
+      const system = body.messages[0].content as string;
+      if (system === "Step a") {
+        return new Response("boom", { status: 500 });
+      }
+      return llmResponse("should not happen");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(calls).toBe(1);
+    expect(logs.map((l) => l.status)).toEqual(["failed", "failed", "failed"]);
+    expect(logs[1].output).toContain("Skipped: upstream node");
+    expect(logs[2].output).toContain("Skipped: upstream node");
+  });
+
+  it("aborts pending nodes when the signal is already aborted", async () => {
+    const dag = makeChainDag();
+    const controller = new AbortController();
+    controller.abort();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return llmResponse("nope");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, {
+      fetchImpl,
+      signal: controller.signal,
+    });
+
+    expect(calls).toBe(0);
+    expect(logs.every((l) => l.status === "failed")).toBe(true);
+    expect(logs[0].output).toBe("Run aborted.");
+  });
+
+  it("fails a node on timeout and skips its downstream", async () => {
+    const dag = makeChainDag();
+    const fetchImpl = ((_input: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, {
+      fetchImpl,
+      timeoutMs: 10,
+    });
+
+    expect(logs[0].status).toBe("failed");
+    expect(logs[0].output).toMatch(/timed out/);
+    expect(logs[1].output).toContain("Skipped: upstream node");
+  });
+
+  it("fails nodes participating in a cycle instead of hanging", async () => {
+    const dag = makeChainDag();
+    dag.edges.push({ id: "e3", source: "c", target: "a" });
+    const fetchImpl = (async () => llmResponse("ok")) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(logs).toHaveLength(3);
+    expect(logs.every((l) => l.status === "failed")).toBe(true);
+    expect(logs[0].output).toContain("cycle");
+  });
+
+  it("sanitizes LLM-generated DAGs (unknown kinds, dangling edges, duplicate ids)", async () => {
+    const payload = {
+      name: "Generated",
+      description: "desc",
+      nodes: [
+        { id: "start", kind: "trigger", label: "Start", instructions: "Begin" },
+        { id: "start", kind: "made_up_kind", label: "Weird" },
+        { id: "end", kind: "output" },
+      ],
+      edges: [
+        { source: "start", target: "end", label: "ok" },
+        { source: "start", target: "missing" },
+        { source: "end", target: "end" },
+      ],
+    };
+    const fetchImpl = (async () =>
+      llmResponse(JSON.stringify(payload))) as unknown as typeof fetch;
+
+    const dag = await generateDagFromPrompt("build something", openaiByok, { fetchImpl });
+
+    expect(dag.nodes).toHaveLength(3);
+    const ids = dag.nodes.map((n) => n.id);
+    expect(new Set(ids).size).toBe(3);
+    const coerced = dag.nodes.find((n) => n.data.label === "Weird");
+    expect(coerced?.data.kind).toBe("causal_agent");
+    expect(dag.nodes.every((n) => n.type === n.data.kind)).toBe(true);
+    expect(dag.edges).toHaveLength(1);
+    expect(dag.edges[0]).toMatchObject({ source: "start", target: "end" });
+  });
+});

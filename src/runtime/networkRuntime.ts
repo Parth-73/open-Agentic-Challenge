@@ -1,5 +1,6 @@
 import type { ByokConfig } from "./byok";
 import { resolveChatEndpoint } from "./byok";
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
 
 /**
  * Standalone Open Agentic Web runtime.
@@ -55,44 +56,6 @@ export interface RunNetworkOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;
-}
-
-export const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
-
-class TimeoutError extends Error {
-  constructor(url: string, timeoutMs: number) {
-    super(`Request to ${url} timed out after ${timeoutMs}ms`);
-    this.name = "TimeoutError";
-  }
-}
-
-async function fetchWithTimeout(
-  fetchImpl: typeof fetch,
-  input: string,
-  init: RequestInit,
-  timeoutMs: number,
-  outerSignal?: AbortSignal
-): Promise<Response> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-
-  const onAbort = () => controller.abort();
-  outerSignal?.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    const res = await fetchImpl(input, { ...init, signal: controller.signal });
-    return res;
-  } catch (err) {
-    if (timedOut) throw new TimeoutError(input, timeoutMs);
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    outerSignal?.removeEventListener("abort", onAbort);
-  }
 }
 
 function resolveAgainstBase(url: string, base: string): string {

@@ -1,5 +1,6 @@
-import type { AgentDagEdge, AgentDagNode, AgentDagSpec, NodeRunStatus } from "../types/dag";
+import type { AgentDagEdge, AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from "../types/dag";
 import { callByokChat, type ByokConfig } from "./byok";
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
 import { layoutDagNodes } from "../utils/layoutDag";
 
 export interface NodeRunLog {
@@ -10,72 +11,148 @@ export interface NodeRunLog {
   output: string;
 }
 
+export interface ExecuteDagOptions {
+  /** Cancels in-flight fetches/LLM calls and prevents new nodes from starting. */
+  signal?: AbortSignal;
+  /** Per-request timeout for data fetches and LLM calls. */
+  timeoutMs?: number;
+  /** Injectable fetch implementation for tests. */
+  fetchImpl?: typeof fetch;
+}
+
+const ALLOWED_NODE_KINDS: readonly AgentNodeKind[] = [
+  "trigger",
+  "data_fetch",
+  "peer_agentic_site",
+  "causal_agent",
+  "loop",
+  "gate",
+  "output",
+];
+
+function isAgentNodeKind(kind: unknown): kind is AgentNodeKind {
+  return typeof kind === "string" && (ALLOWED_NODE_KINDS as readonly string[]).includes(kind);
+}
+
+interface DagAnalysis {
+  ordered: AgentDagNode[];
+  cyclicIds: string[];
+  deps: Map<string, string[]>;
+  dependents: Map<string, string[]>;
+}
+
 /**
- * Topologically orders DAG nodes so upstream outputs flow into downstream nodes.
+ * Topologically orders DAG nodes (Kahn) so upstream outputs flow into
+ * downstream nodes, and reports nodes that participate in cycles.
  */
-function topologicalOrder(nodes: AgentDagNode[], edges: AgentDagEdge[]): AgentDagNode[] {
+function analyzeDag(nodes: AgentDagNode[], edges: AgentDagEdge[]): DagAnalysis {
   const inDegree = new Map<string, number>();
-  const adj = new Map<string, string[]>();
+  const dependents = new Map<string, string[]>();
+  const deps = new Map<string, string[]>();
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
   for (const n of nodes) {
     inDegree.set(n.id, 0);
-    adj.set(n.id, []);
+    dependents.set(n.id, []);
+    deps.set(n.id, []);
   }
   for (const e of edges) {
+    if (e.source === e.target) continue;
     if (byId.has(e.source) && byId.has(e.target)) {
-      adj.get(e.source)!.push(e.target);
+      dependents.get(e.source)!.push(e.target);
+      deps.get(e.target)!.push(e.source);
       inDegree.set(e.target, (inDegree.get(e.target) ?? 0) + 1);
     }
   }
 
   const queue = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0).map((n) => n.id);
   const ordered: AgentDagNode[] = [];
+  const resolved = new Set<string>();
 
   while (queue.length > 0) {
     const id = queue.shift()!;
     const node = byId.get(id);
     if (node) ordered.push(node);
+    resolved.add(id);
 
-    for (const next of adj.get(id) ?? []) {
+    for (const next of dependents.get(id) ?? []) {
       const deg = (inDegree.get(next) ?? 0) - 1;
       inDegree.set(next, deg);
       if (deg === 0) queue.push(next);
     }
   }
 
-  // Append any remaining nodes if a cycle exists
+  const cyclicIds: string[] = [];
   for (const n of nodes) {
-    if (!ordered.some((o) => o.id === n.id)) ordered.push(n);
+    if (!resolved.has(n.id)) {
+      cyclicIds.push(n.id);
+      ordered.push(n);
+    }
   }
-  return ordered;
+  return { ordered, cyclicIds, deps, dependents };
 }
 
 /**
  * Executes an AgentDagSpec directly in the browser using BYOK or Demo mode.
+ * Independent branches run concurrently; a failing node propagates failure to
+ * all downstream dependents instead of leaving them stuck in "queued".
  */
 export async function executeDagInBrowser(
   dag: AgentDagSpec,
   userInput: string,
   byok: ByokConfig,
-  onNodeStatus: (nodeId: string, status: NodeRunStatus, output?: string) => void
+  onNodeStatus: (nodeId: string, status: NodeRunStatus, output?: string) => void,
+  options: ExecuteDagOptions = {}
 ): Promise<NodeRunLog[]> {
-  const ordered = topologicalOrder(dag.nodes, dag.edges);
+  const { ordered, cyclicIds, deps, dependents } = analyzeDag(dag.nodes, dag.edges);
+  const orderIndex = new Map(ordered.map((n, i) => [n.id, i]));
+  const labelById = new Map(dag.nodes.map((n) => [n.id, n.data.label]));
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+
+  const pending = new Set(dag.nodes.map((n) => n.id));
+  const completed = new Set<string>();
+  const failed = new Set<string>();
   const outputs = new Map<string, string>();
-  const logs: NodeRunLog[] = [];
+  const logByNode = new Map<string, NodeRunLog>();
+  const cyclicSet = new Set(cyclicIds);
+
+  let abortRequested = Boolean(options.signal?.aborted);
+  const onAbort = () => {
+    abortRequested = true;
+  };
+  options.signal?.addEventListener("abort", onAbort, { once: true });
 
   for (const node of ordered) {
     onNodeStatus(node.id, "queued");
   }
 
-  for (const node of ordered) {
-    const start = performance.now();
-    onNodeStatus(node.id, "running");
+  const recordFailure = (nodeId: string, output: string, durationMs: number) => {
+    onNodeStatus(nodeId, "failed", output);
+    logByNode.set(nodeId, {
+      nodeId,
+      label: labelById.get(nodeId) ?? nodeId,
+      status: "failed",
+      durationMs,
+      output,
+    });
+  };
 
-    const parentOutputs = dag.edges
-      .filter((e) => e.target === node.id)
-      .map((e) => `${e.source}: ${outputs.get(e.source) ?? ""}`)
-      .filter(Boolean)
+  const failDownstream = (parentId: string) => {
+    for (const depId of dependents.get(parentId) ?? []) {
+      if (!pending.has(depId)) continue;
+      pending.delete(depId);
+      failed.add(depId);
+      const reason = `Skipped: upstream node "${labelById.get(parentId) ?? parentId}" failed.`;
+      recordFailure(depId, reason, 0);
+      failDownstream(depId);
+    }
+  };
+
+  const runNode = async (node: AgentDagNode): Promise<string> => {
+    const parentOutputs = (deps.get(node.id) ?? [])
+      .map((source) => `${source}: ${outputs.get(source) ?? ""}`)
+      .filter((line) => !line.endsWith(": "))
       .join("\n\n");
 
     const combinedPrompt = [
@@ -85,67 +162,137 @@ export async function executeDagInBrowser(
       .filter(Boolean)
       .join("\n\n");
 
-    try {
-      let result = "";
-      if (node.data.kind === "data_fetch" && node.data.dataUrl) {
-        try {
-          const dataRes = await fetch(node.data.dataUrl);
-          if (dataRes.ok) {
-            const rawText = await dataRes.text();
-            result += `[Live Data from ${node.data.dataUrl}]:\n${rawText.slice(0, 1500)}\n\n`;
-          } else {
-            result += `[Data Fetch HTTP ${dataRes.status} from ${node.data.dataUrl}] `;
-          }
-        } catch {
-          result += `[Data Fetch blocked/failed for ${node.data.dataUrl}] `;
+    let result = "";
+
+    if (node.data.kind === "data_fetch" && node.data.dataUrl) {
+      try {
+        const dataRes = await fetchWithTimeout(
+          fetchImpl,
+          node.data.dataUrl,
+          {},
+          timeoutMs,
+          options.signal
+        );
+        if (dataRes.ok) {
+          const rawText = await dataRes.text();
+          result += `[Live Data from ${node.data.dataUrl}]:\n${rawText.slice(0, 1500)}\n\n`;
+        } else {
+          result += `[Data Fetch HTTP ${dataRes.status} from ${node.data.dataUrl}] `;
         }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "unknown error";
+        result += `[Data Fetch failed for ${node.data.dataUrl}: ${reason}] `;
       }
-
-      if (node.data.kind === "peer_agentic_site" && node.data.peerManifestUrl) {
-        try {
-          const res = await fetch(node.data.peerManifestUrl);
-          if (res.ok) {
-            const manifest = await res.json();
-            result = `Discovered peer site "${manifest.site_name ?? "unknown"}" (${(manifest.networks ?? []).length} network(s)). `;
-          }
-        } catch {
-          result = `Peer manifest fetch skipped/blocked by CORS (${node.data.peerManifestUrl}). `;
-        }
-      }
-
-      const llmOut = await callByokChat(
-        byok,
-        node.data.instructions ?? node.data.label,
-        result ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}` : combinedPrompt
-      );
-      result += llmOut;
-
-      const durationMs = Math.round(performance.now() - start);
-      outputs.set(node.id, result);
-      onNodeStatus(node.id, "success", result);
-      logs.push({
-        nodeId: node.id,
-        label: node.data.label,
-        status: "success",
-        durationMs,
-        output: result,
-      });
-    } catch (err) {
-      const durationMs = Math.round(performance.now() - start);
-      const msg = err instanceof Error ? err.message : String(err);
-      onNodeStatus(node.id, "failed", msg);
-      logs.push({
-        nodeId: node.id,
-        label: node.data.label,
-        status: "failed",
-        durationMs,
-        output: msg,
-      });
-      break;
     }
+
+    if (node.data.kind === "peer_agentic_site" && node.data.peerManifestUrl) {
+      try {
+        const res = await fetchWithTimeout(
+          fetchImpl,
+          node.data.peerManifestUrl,
+          {},
+          timeoutMs,
+          options.signal
+        );
+        if (res.ok) {
+          const manifest = (await res.json()) as {
+            site_name?: string;
+            networks?: unknown[];
+          };
+          result += `Discovered peer site "${manifest.site_name ?? "unknown"}" (${(manifest.networks ?? []).length} network(s)). `;
+        } else {
+          result += `[Peer manifest HTTP ${res.status} for ${node.data.peerManifestUrl}] `;
+        }
+      } catch {
+        result += `Peer manifest fetch skipped/blocked by CORS (${node.data.peerManifestUrl}). `;
+      }
+    }
+
+    const llmOut = await callByokChat(
+      byok,
+      node.data.instructions ?? node.data.label,
+      result ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}` : combinedPrompt,
+      { signal: options.signal, timeoutMs, fetchImpl }
+    );
+    return result + llmOut;
+  };
+
+  try {
+    while (pending.size > 0) {
+      // Surface cycle nodes immediately rather than waiting forever.
+      for (const id of [...pending]) {
+        if (cyclicSet.has(id)) {
+          pending.delete(id);
+          failed.add(id);
+          const reason = "DAG contains a cycle; node cannot be executed.";
+          recordFailure(id, reason, 0);
+          failDownstream(id);
+        }
+      }
+      if (pending.size === 0) break;
+
+      const ready = [...pending].filter((id) =>
+        (deps.get(id) ?? []).every((dep) => completed.has(dep))
+      );
+
+      if (ready.length === 0) {
+        // Unreachable in an acyclic graph; guard against corrupt input.
+        for (const id of [...pending]) {
+          pending.delete(id);
+          failed.add(id);
+          recordFailure(id, "Blocked: node dependencies could not be resolved.", 0);
+        }
+        break;
+      }
+
+      if (abortRequested) {
+        for (const id of [...pending]) {
+          pending.delete(id);
+          failed.add(id);
+          recordFailure(id, "Run aborted.", 0);
+        }
+        break;
+      }
+
+      await Promise.all(
+        ready.map(async (id) => {
+          if (!pending.has(id)) return;
+          pending.delete(id);
+          const node = ordered.find((n) => n.id === id);
+          if (!node) return;
+
+          const start = performance.now();
+          onNodeStatus(id, "running");
+          try {
+            const result = await runNode(node);
+            const durationMs = Math.round(performance.now() - start);
+            outputs.set(id, result);
+            completed.add(id);
+            onNodeStatus(id, "success", result);
+            logByNode.set(id, {
+              nodeId: id,
+              label: node.data.label,
+              status: "success",
+              durationMs,
+              output: result,
+            });
+          } catch (err) {
+            const durationMs = Math.round(performance.now() - start);
+            const msg = err instanceof Error ? err.message : String(err);
+            failed.add(id);
+            recordFailure(id, msg, durationMs);
+            failDownstream(id);
+          }
+        })
+      );
+    }
+  } finally {
+    options.signal?.removeEventListener("abort", onAbort);
   }
 
-  return logs;
+  return [...logByNode.values()].sort(
+    (a, b) => (orderIndex.get(a.nodeId) ?? 0) - (orderIndex.get(b.nodeId) ?? 0)
+  );
 }
 
 /**
@@ -154,7 +301,8 @@ export async function executeDagInBrowser(
  */
 export async function generateDagFromPrompt(
   prompt: string,
-  byok: ByokConfig
+  byok: ByokConfig,
+  options: Pick<ExecuteDagOptions, "signal" | "timeoutMs" | "fetchImpl"> = {}
 ): Promise<AgentDagSpec> {
   if (byok.provider !== "demo") {
     try {
@@ -162,45 +310,91 @@ export async function generateDagFromPrompt(
         byok,
         `You are a DAG architect. Return ONLY valid JSON with shape:
 {"name":"string","description":"string","nodes":[{"id":"snake_case","kind":"trigger|data_fetch|peer_agentic_site|causal_agent|loop|gate|output","label":"string","instructions":"string"}],"edges":[{"source":"id","target":"id","label":"string"}]}`,
-        prompt
+        prompt,
+        { signal: options.signal, timeoutMs: options.timeoutMs, fetchImpl: options.fetchImpl }
       );
       const jsonMatch = raw.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]) as {
           name?: string;
           description?: string;
-          nodes?: Array<{ id: string; kind: AgentDagNode["type"]; label: string; instructions?: string }>;
-          edges?: Array<{ source: string; target: string; label?: string }>;
+          nodes?: Array<{
+            id?: unknown;
+            kind?: unknown;
+            label?: unknown;
+            instructions?: unknown;
+          }>;
+          edges?: Array<{
+            source?: unknown;
+            target?: unknown;
+            label?: unknown;
+          }>;
         };
-        if (parsed.nodes?.length && parsed.edges) {
-          const nodes: AgentDagNode[] = parsed.nodes.map((n) => ({
-            id: n.id,
-            type: n.kind ?? "causal_agent",
-            position: { x: 0, y: 0 },
-            data: {
-              label: n.label,
-              kind: n.kind ?? "causal_agent",
-              instructions: n.instructions ?? n.label,
-              status: "idle",
-            },
-          }));
-          const edges: AgentDagEdge[] = parsed.edges.map((e, idx) => ({
-            id: `gen-${idx}`,
-            source: e.source,
-            target: e.target,
-            label: e.label,
-          }));
+        if (parsed.nodes?.length && Array.isArray(parsed.edges)) {
+          const usedIds = new Set<string>();
+          const nodes: AgentDagNode[] = [];
+          for (const n of parsed.nodes) {
+            const baseId =
+              typeof n.id === "string" && n.id.trim()
+                ? n.id.trim().replace(/\s+/g, "_")
+                : `node_${nodes.length + 1}`;
+            let id = baseId;
+            let suffix = 2;
+            while (usedIds.has(id)) {
+              id = `${baseId}_${suffix++}`;
+            }
+            usedIds.add(id);
+            const kind: AgentNodeKind = isAgentNodeKind(n.kind) ? n.kind : "causal_agent";
+            const label =
+              typeof n.label === "string" && n.label.trim() ? n.label.trim() : id;
+            nodes.push({
+              id,
+              type: kind,
+              position: { x: 0, y: 0 },
+              data: {
+                label,
+                kind,
+                instructions:
+                  typeof n.instructions === "string" && n.instructions.trim()
+                    ? n.instructions
+                    : label,
+                status: "idle",
+              },
+            });
+          }
+
+          const validIds = new Set(nodes.map((n) => n.id));
+          const edgeSet = new Set<string>();
+          const edges: AgentDagEdge[] = [];
+          for (const e of parsed.edges) {
+            if (typeof e.source !== "string" || typeof e.target !== "string") continue;
+            if (!validIds.has(e.source) || !validIds.has(e.target)) continue;
+            if (e.source === e.target) continue;
+            const key = `${e.source}->${e.target}`;
+            if (edgeSet.has(key)) continue;
+            edgeSet.add(key);
+            edges.push({
+              id: `gen-${edges.length}`,
+              source: e.source,
+              target: e.target,
+              label: typeof e.label === "string" ? e.label : undefined,
+            });
+          }
+
           return {
             id: "custom-dag",
-            name: parsed.name ?? "Custom Agentic DAG",
-            description: parsed.description ?? prompt,
+            name: typeof parsed.name === "string" && parsed.name ? parsed.name : "Custom Agentic DAG",
+            description:
+              typeof parsed.description === "string" && parsed.description
+                ? parsed.description
+                : prompt,
             nodes: layoutDagNodes(nodes, edges),
             edges,
           };
         }
       }
     } catch {
-      // Fall back to deterministic generator if LLM output is malformed
+      // Fall back to deterministic generator if LLM output is malformed or fails
     }
   }
 
