@@ -22,3 +22,100 @@ describe("buildStandaloneHtml", () => {
     expect(html).not.toContain("</script><script>alert(1)");
   });
 });
+
+describe("buildStandaloneHtml runner", () => {
+  function setupRunner(html: string, overrides: Record<string, string> = {}) {
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/);
+    expect(runnerMatch).not.toBeNull();
+    expect(bundleMatch).not.toBeNull();
+
+    const values: Record<string, string> = {
+      prompt: "explain the event",
+      key: "sk-test",
+      "base-url": "https://api.example.test/v1",
+      model: "test-model",
+      ...overrides,
+    };
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch![1] },
+      out,
+      run,
+      prompt: { value: values.prompt },
+      key: { value: values.key },
+      "base-url": { value: values["base-url"] },
+      model: { value: values.model },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: `reply-${calls.length}` } }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+
+    new Function("document", "fetch", runnerMatch![1])(doc, mockFetch);
+    return { run, out, calls };
+  }
+
+  it("executes the network with BYOK credentials from the exported page", async () => {
+    const { manifest, network } = compileDagToAgenticSpec(DAG_TEMPLATES[0]);
+    const html = buildStandaloneHtml(manifest, network);
+    const { run, out, calls } = setupRunner(html);
+
+    expect(run.onclick).toBeTypeOf("function");
+    await run.onclick!();
+
+    expect(calls).toHaveLength(network.agents[network.front_agent] ? Object.keys(network.agents).length : 0);
+    expect(calls[0].url).toBe("https://api.example.test/v1/chat/completions");
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer sk-test");
+
+    expect(out.textContent).toContain(network.front_agent);
+    expect(out.textContent).toContain(`reply-${calls.length}`);
+    // Downstream prompts include upstream context
+    const lastBody = JSON.parse(String(calls[calls.length - 1].init?.body));
+    expect(lastBody.messages[1].content).toContain("Upstream Context:");
+    expect(run.disabled).toBe(false);
+  });
+
+  it("falls back to offline demo output when no API key is provided", async () => {
+    const { manifest, network } = compileDagToAgenticSpec(DAG_TEMPLATES[0]);
+    const html = buildStandaloneHtml(manifest, network);
+    const { run, out, calls } = setupRunner(html, { key: "" });
+
+    await run.onclick!();
+
+    expect(calls).toHaveLength(0);
+    expect(out.textContent).toContain("[Offline Demo]");
+  });
+
+  it("reports LLM errors in the output area", async () => {
+    const { manifest, network } = compileDagToAgenticSpec(DAG_TEMPLATES[0]);
+    const html = buildStandaloneHtml(manifest, network);
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/)!;
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/)!;
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch[1] },
+      out,
+      run,
+      prompt: { value: "x" },
+      key: { value: "bad" },
+      "base-url": { value: "https://api.example.test/v1" },
+      model: { value: "m" },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    const mockFetch = async () => new Response("denied", { status: 401 });
+    new Function("document", "fetch", runnerMatch[1])(doc, mockFetch);
+    await run.onclick!();
+    expect(out.textContent).toContain("[error] LLM request failed (401)");
+    expect(run.disabled).toBe(false);
+  });
+});

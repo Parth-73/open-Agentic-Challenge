@@ -7,9 +7,15 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          "react-vendor": ["react", "react-dom"],
-          "flow-vendor": ["@xyflow/react", "dagre"],
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("@xyflow") || id.includes("dagre")) return "flow-vendor";
+          if (
+            /node_modules[/\\](react|react-dom|scheduler)[/\\]/.test(id)
+          ) {
+            return "react-vendor";
+          }
+          return undefined;
         },
       },
     },

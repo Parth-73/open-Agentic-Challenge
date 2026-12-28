@@ -2,11 +2,122 @@ import type { CompiledNetworkJson, CompiledNetworkManifest } from "../compiler/s
 
 /**
  * Generates a self-contained static HTML page embedding the compiled network
- * and a minimal browser-native Open Agentic Web runner.
+ * and a browser-native Open Agentic Web runner that can execute the network
+ * offline or against an OpenAI-compatible BYOK endpoint.
  */
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+
+const RUNNER_SCRIPT = String.raw`
+(function () {
+  var bundle = JSON.parse(document.getElementById("agentic-bundle").textContent);
+  var agents = bundle.network.agents || {};
+  var out = document.getElementById("out");
+  var runBtn = document.getElementById("run");
+
+  function orderAgents() {
+    var ids = Object.keys(agents);
+    var inDegree = {};
+    var dependents = {};
+    ids.forEach(function (id) { inDegree[id] = 0; dependents[id] = []; });
+    ids.forEach(function (id) {
+      (agents[id].downstream || []).forEach(function (target) {
+        if (inDegree[target] === undefined || target === id) return;
+        dependents[id].push(target);
+        inDegree[target] += 1;
+      });
+    });
+    var roots = ids.filter(function (id) { return inDegree[id] === 0; });
+    var front = bundle.network.front_agent;
+    var queue = roots.indexOf(front) >= 0 ? [front].concat(roots.filter(function (id) { return id !== front; })) : roots;
+    var ordered = [];
+    var seen = {};
+    while (queue.length) {
+      var id = queue.shift();
+      if (seen[id]) continue;
+      seen[id] = true;
+      ordered.push(id);
+      dependents[id].forEach(function (next) {
+        inDegree[next] -= 1;
+        if (inDegree[next] === 0) queue.push(next);
+      });
+    }
+    ids.forEach(function (id) { if (!seen[id]) ordered.push(id); });
+    return ordered;
+  }
+
+  function callLLM(cfg, systemPrompt, userPrompt) {
+    var endpoint = cfg.baseUrl.trim().replace(/\/+$/, "") + "/chat/completions";
+    var headers = { "Content-Type": "application/json" };
+    if (cfg.key) headers["Authorization"] = "Bearer " + cfg.key;
+    return fetch(endpoint, {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt }
+        ],
+        temperature: 0.3
+      })
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (text) {
+          throw new Error("LLM request failed (" + res.status + "): " + text.slice(0, 200));
+        });
+      }
+      return res.json();
+    }).then(function (json) {
+      var choice = json.choices && json.choices[0];
+      var content = choice && choice.message && choice.message.content;
+      return (content || "(empty response)").trim();
+    });
+  }
+
+  runBtn.onclick = async function () {
+    var prompt = document.getElementById("prompt").value || bundle.network.description;
+    var key = document.getElementById("key").value.trim();
+    var baseUrl = document.getElementById("base-url").value.trim() || "https://api.openai.com/v1";
+    var model = document.getElementById("model").value.trim() || "gpt-4o-mini";
+    var cfg = { key: key, baseUrl: baseUrl, model: model };
+    var ordered = orderAgents();
+    var outputs = {};
+    var lines = [];
+    runBtn.disabled = true;
+    out.textContent = "Running " + ordered.length + " agent(s)...";
+    try {
+      for (var i = 0; i < ordered.length; i++) {
+        var id = ordered[i];
+        var agent = agents[id];
+        if (!agent) continue;
+        var upstream = [];
+        Object.keys(agents).forEach(function (source) {
+          if ((agents[source].downstream || []).indexOf(id) >= 0 && outputs[source]) {
+            upstream.push("[" + source + "]: " + outputs[source]);
+          }
+        });
+        var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "");
+        var output;
+        if (!key) {
+          output = "[Offline Demo] " + id + ": " + agent.instructions;
+        } else {
+          output = await callLLM(cfg, agent.instructions || id, userPrompt);
+        }
+        outputs[id] = output;
+        lines.push("[" + id + "]\n" + output);
+        out.textContent = lines.join("\n\n");
+      }
+    } catch (err) {
+      lines.push("[error] " + (err && err.message ? err.message : String(err)));
+      out.textContent = lines.join("\n\n");
+    } finally {
+      runBtn.disabled = false;
+    }
+  };
+})();
+`;
 
 export function buildStandaloneHtml(
   manifest: CompiledNetworkManifest,
@@ -27,8 +138,12 @@ export function buildStandaloneHtml(
     .wrap { max-width: 780px; margin: 0 auto; background: #18181b; border: 2px solid #3f3f46; padding: 20px; }
     h1 { margin: 0 0 6px; font-size: 20px; }
     p { color: #a1a1aa; font-size: 13px; }
-    textarea, input { width: 100%; box-sizing: border-box; background: #121215; color: #f4f4f5; border: 2px solid #3f3f46; padding: 8px; margin: 6px 0 12px; font-size: 13px; }
-    button { background: #a3e635; color: #09090b; border: 2px solid #bef264; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+    label { display: block; font-size: 12px; color: #a1a1aa; margin-top: 8px; }
+    textarea, input { width: 100%; box-sizing: border-box; background: #121215; color: #f4f4f5; border: 2px solid #3f3f46; padding: 8px; margin: 6px 0 4px; font-size: 13px; }
+    .row { display: flex; gap: 8px; }
+    .row > div { flex: 1; }
+    button { background: #a3e635; color: #09090b; border: 2px solid #bef264; padding: 8px 14px; font-weight: 700; cursor: pointer; margin-top: 12px; }
+    button:disabled { opacity: 0.6; cursor: wait; }
     pre { background: #121215; border: 2px solid #27272a; padding: 12px; font-size: 12px; white-space: pre-wrap; }
   </style>
 </head>
@@ -36,34 +151,26 @@ export function buildStandaloneHtml(
   <div class="wrap">
     <h1>${safeName}</h1>
     <p>${safeDesc}</p>
-    <label>Goal / Query</label>
+    <label for="prompt">Goal / Query</label>
     <textarea id="prompt" rows="3" placeholder="Enter your query..."></textarea>
-    <label>Optional BYOK API Key (OpenAI-compatible / OpenRouter / NVIDIA)</label>
-    <input id="key" type="password" placeholder="Leave blank for offline summary" />
+    <label for="key">Optional BYOK API Key (leave blank for offline demo summary)</label>
+    <input id="key" type="password" placeholder="sk-..." autocomplete="off" />
+    <div class="row">
+      <div>
+        <label for="base-url">OpenAI-compatible Base URL</label>
+        <input id="base-url" type="text" value="https://api.openai.com/v1" />
+      </div>
+      <div>
+        <label for="model">Model</label>
+        <input id="model" type="text" value="gpt-4o-mini" />
+      </div>
+    </div>
     <button id="run">Run Agent Network</button>
     <h3>Output</h3>
     <pre id="out">Ready.</pre>
   </div>
   <script type="application/json" id="agentic-bundle">${serialized}</script>
-  <script>
-    const bundle = JSON.parse(document.getElementById("agentic-bundle").textContent);
-    document.getElementById("run").onclick = async () => {
-      const out = document.getElementById("out");
-      const prompt = document.getElementById("prompt").value || bundle.network.description;
-      const agents = bundle.network.agents;
-      const visited = new Set();
-      const queue = [bundle.network.front_agent];
-      const trace = [];
-      while (queue.length) {
-        const id = queue.shift();
-        if (!id || visited.has(id) || !agents[id]) continue;
-        visited.add(id);
-        trace.push("[" + id + "] " + agents[id].instructions + " -> input: " + prompt);
-        (agents[id].downstream || []).forEach((d) => queue.push(d));
-      }
-      out.textContent = trace.join("\\n\\n");
-    };
-  </script>
+  <script>${RUNNER_SCRIPT}</script>
 </body>
 </html>`;
 }
