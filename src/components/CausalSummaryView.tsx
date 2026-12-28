@@ -22,6 +22,7 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
 
   const succeeded = logs.filter((l) => l.status === "success").length;
   const totalMs = logs.reduce((sum, l) => sum + l.durationMs, 0);
+  const totalTokens = logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0);
 
   const handleCopy = (nodeId: string, text: string) => {
     void navigator.clipboard?.writeText(text);
@@ -35,7 +36,10 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
         <span>
           {succeeded}/{logs.length} stages succeeded
         </span>
-        <span>Total runtime: {totalMs}ms</span>
+        <span>
+          Total runtime: {totalMs}ms
+          {totalTokens > 0 ? ` · ${totalTokens} tokens` : ""}
+        </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -50,6 +54,9 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
                 <span
+                  title={`${log.attempts ?? 1} attempt(s)${
+                    log.tokens !== undefined ? ` · ${log.tokens} tokens` : ""
+                  }`}
                   className={`font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${
                     log.status === "success"
                       ? "border-lime-600 bg-lime-950 text-lime-300"
@@ -57,6 +64,8 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
                   }`}
                 >
                   {log.durationMs}ms
+                  {(log.attempts ?? 1) > 1 ? ` · ×${log.attempts}` : ""}
+                  {log.tokens !== undefined ? ` · ${log.tokens} tok` : ""}
                 </span>
                 <button
                   type="button"

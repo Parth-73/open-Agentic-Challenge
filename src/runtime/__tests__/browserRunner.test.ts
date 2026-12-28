@@ -445,3 +445,73 @@ describe("retry policies", () => {
     expect(logs[0].attempts).toBe(1);
   });
 });
+
+describe("browserRunner token telemetry", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "m",
+  };
+
+  it("aggregates token usage across loop iterations into the node log", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `draft-${calls}` } }],
+          usage: { total_tokens: 12 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+    const dag = {
+      id: "t",
+      name: "T",
+      description: "T",
+      nodes: [
+        {
+          id: "loop",
+          type: "loop" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Loop",
+            kind: "loop" as const,
+            instructions: "iterate",
+            maxIterations: 3,
+            status: "idle" as const,
+          },
+        },
+      ],
+      edges: [],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, { fetchImpl });
+    expect(calls).toBe(3);
+    expect(logs[0].tokens).toBe(36);
+  });
+
+  it("omits tokens when the provider does not report usage", async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: "plain" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+    const dag = {
+      id: "t",
+      name: "T",
+      description: "T",
+      edges: [],
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "A", kind: "causal_agent" as const, instructions: "x", status: "idle" as const },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, { fetchImpl });
+    expect(logs[0].tokens).toBeUndefined();
+  });
+});

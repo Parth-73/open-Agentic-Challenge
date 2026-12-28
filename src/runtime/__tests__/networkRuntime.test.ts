@@ -441,3 +441,48 @@ describe("networkRuntime retries", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("networkRuntime token telemetry", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "k",
+    baseUrl: "https://api.example.test/v1",
+    model: "m",
+  };
+
+  it("records per-agent and total token usage from provider responses", async () => {
+    let calls = 0;
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/agent-manifest.json")) {
+        return jsonResponse({ networks: [{ id: "n", network_file: "/n.json" }] });
+      }
+      if (url.endsWith("/n.json")) {
+        return jsonResponse({
+          id: "n",
+          front_agent: "loop",
+          agents: {
+            loop: { instructions: "iterate", kind: "loop", max_iterations: 2, downstream: ["out"] },
+            out: { instructions: "finish", kind: "output" },
+          },
+        });
+      }
+      calls += 1;
+      return jsonResponse({
+        choices: [{ message: { content: `step-${calls}` } }],
+        usage: { prompt_tokens: 4, completion_tokens: 6 },
+      });
+    }) as unknown as typeof fetch;
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl }
+    );
+    expect(calls).toBe(3);
+    expect(result.trace[0].tokens).toBe(20);
+    expect(result.trace[1].tokens).toBe(10);
+    expect(result.totalTokens).toBe(30);
+  });
+});

@@ -76,7 +76,11 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
     try {
       const result = await runAgentNetwork(manifestUrl, prompt, byok, networkId);
       setRunResult(result);
-      setNotice(`Executed "${result.network}" on ${result.site} (${result.trace.length} agent(s)).`);
+      setNotice(
+        `Executed "${result.network}" on ${result.site} (${result.trace.length} agent(s)${
+          result.totalTokens !== undefined ? `, ${result.totalTokens} tokens` : ""
+        }).`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run network");
     } finally {
@@ -213,7 +217,10 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
                     {entry.agentId}
                     {entry.kind ? ` (${entry.kind})` : ""}
                   </span>
-                  <span className="text-zinc-500">{entry.durationMs}ms</span>
+                  <span className="text-zinc-500">
+                    {entry.durationMs}ms
+                    {entry.tokens !== undefined ? ` · ${entry.tokens} tok` : ""}
+                  </span>
                 </div>
                 <pre className="text-[11px] text-zinc-300 whitespace-pre-wrap break-words">
                   {entry.output}

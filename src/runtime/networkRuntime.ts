@@ -50,6 +50,7 @@ export interface NetworkTraceEntry {
   kind?: string;
   output: string;
   durationMs: number;
+  tokens?: number;
 }
 
 export interface NetworkRunResult {
@@ -58,6 +59,7 @@ export interface NetworkRunResult {
   network: string;
   trace: NetworkTraceEntry[];
   finalOutput: string;
+  totalTokens?: number;
 }
 
 export interface RunNetworkOptions {
@@ -244,6 +246,19 @@ function delayMs(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
+function parseNetworkUsage(raw: unknown): number | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const num = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+  const explicitTotal = num(record.total_tokens);
+  if (explicitTotal !== undefined) return explicitTotal;
+  const prompt = num(record.prompt_tokens);
+  const completion = num(record.completion_tokens);
+  if (prompt === undefined && completion === undefined) return undefined;
+  return (prompt ?? 0) + (completion ?? 0);
+}
+
 export async function runAgentNetwork(
   manifestUrl: string,
   inputPrompt: string,
@@ -279,6 +294,7 @@ export async function runAgentNetwork(
   const orderedIds = orderAgents(network);
   const outputs = new Map<string, string>();
   const trace: NetworkTraceEntry[] = [];
+  let totalTokens = 0;
   let context = String(inputPrompt ?? "");
 
   for (const agentId of orderedIds) {
@@ -359,9 +375,11 @@ export async function runAgentNetwork(
       .filter(Boolean)
       .join("\n\n");
 
-    const produceOnce = async (promptText: string): Promise<string> => {
+    const produceOnce = async (
+      promptText: string
+    ): Promise<{ text: string; tokens?: number }> => {
       if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
-        return `[Demo Runtime] ${agentId}: ${agent.instructions}`;
+        return { text: `[Demo Runtime] ${agentId}: ${agent.instructions}` };
       }
       const config: ByokConfig = {
         provider: byokConfig.provider ?? "openai",
@@ -404,11 +422,18 @@ export async function runAgentNetwork(
       }
       const llmJson = (await llmRes.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
+        usage?: unknown;
       };
-      return llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+      const tokens = parseNetworkUsage(llmJson.usage);
+      return {
+        text: llmJson.choices?.[0]?.message?.content?.trim() ?? "",
+        ...(tokens !== undefined ? { tokens } : {}),
+      };
     };
 
-    const produceWithRetries = async (promptText: string): Promise<string> => {
+    const produceWithRetries = async (
+      promptText: string
+    ): Promise<{ text: string; tokens?: number }> => {
       let attempt = 0;
       for (;;) {
         attempt += 1;
@@ -429,6 +454,7 @@ export async function runAgentNetwork(
     };
 
     let output = prefix;
+    let agentTokens = 0;
     if (agent.kind === "loop") {
       const rawIterations = agent.max_iterations ?? 2;
       const maxIterations = Math.min(
@@ -443,17 +469,27 @@ export async function runAgentNetwork(
             ? userContent
             : `${userContent}\n\nPrevious iteration output:\n${previous}\n\nRefine or continue the solution.`;
         const out = await produceWithRetries(prompt);
-        if (i > 1 && out === previous) break;
-        parts.push(`[Iteration ${i}/${maxIterations}]\n${out}`);
-        previous = out;
+        agentTokens += out.tokens ?? 0;
+        if (i > 1 && out.text === previous) break;
+        parts.push(`[Iteration ${i}/${maxIterations}]\n${out.text}`);
+        previous = out.text;
       }
       output += parts.join("\n\n");
     } else {
-      output += await produceWithRetries(userContent);
+      const out = await produceWithRetries(userContent);
+      agentTokens += out.tokens ?? 0;
+      output += out.text;
     }
 
+    totalTokens += agentTokens;
     outputs.set(agentId, output);
-    trace.push({ agentId, kind: agent.kind, output, durationMs: Date.now() - started });
+    trace.push({
+      agentId,
+      kind: agent.kind,
+      output,
+      durationMs: Date.now() - started,
+      ...(agentTokens > 0 ? { tokens: agentTokens } : {}),
+    });
     context = `${context}\n\n[${agentId}]: ${output}`;
   }
 
@@ -463,5 +499,6 @@ export async function runAgentNetwork(
     network: network.id,
     trace,
     finalOutput: trace[trace.length - 1]?.output ?? "",
+    ...(totalTokens > 0 ? { totalTokens } : {}),
   };
 }

@@ -194,6 +194,17 @@
   function delayMs(ms) {
     return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
   }
+  function parseNetworkUsage(raw) {
+    if (!raw || typeof raw !== "object") return void 0;
+    const record = raw;
+    const num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : void 0;
+    const explicitTotal = num(record.total_tokens);
+    if (explicitTotal !== void 0) return explicitTotal;
+    const prompt = num(record.prompt_tokens);
+    const completion = num(record.completion_tokens);
+    if (prompt === void 0 && completion === void 0) return void 0;
+    return (prompt ?? 0) + (completion ?? 0);
+  }
   async function runAgentNetwork(manifestUrl, inputPrompt, byokConfig = { provider: "demo" }, networkId = null, options = {}) {
     const fetchImpl = options.fetchImpl ?? fetch;
     const timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
@@ -218,6 +229,7 @@
     const orderedIds = orderAgents(network);
     const outputs = /* @__PURE__ */ new Map();
     const trace = [];
+    let totalTokens = 0;
     let context = String(inputPrompt ?? "");
     for (const agentId of orderedIds) {
       const agent = agents[agentId];
@@ -290,7 +302,7 @@ ${rawText.slice(0, 1500)}
 ${upstream}` : ""].filter(Boolean).join("\n\n");
       const produceOnce = async (promptText) => {
         if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
-          return `[Demo Runtime] ${agentId}: ${agent.instructions}`;
+          return { text: `[Demo Runtime] ${agentId}: ${agent.instructions}` };
         }
         const config = {
           provider: byokConfig.provider ?? "openai",
@@ -333,7 +345,11 @@ ${fetchedPayload}` : promptText;
           );
         }
         const llmJson = await llmRes.json();
-        return llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+        const tokens = parseNetworkUsage(llmJson.usage);
+        return {
+          text: llmJson.choices?.[0]?.message?.content?.trim() ?? "",
+          ...tokens !== void 0 ? { tokens } : {}
+        };
       };
       const produceWithRetries = async (promptText) => {
         let attempt = 0;
@@ -351,6 +367,7 @@ ${fetchedPayload}` : promptText;
         }
       };
       let output = prefix;
+      let agentTokens = 0;
       if (agent.kind === "loop") {
         const rawIterations = agent.max_iterations ?? 2;
         const maxIterations = Math.min(
@@ -367,17 +384,27 @@ ${previous}
 
 Refine or continue the solution.`;
           const out = await produceWithRetries(prompt);
-          if (i > 1 && out === previous) break;
+          agentTokens += out.tokens ?? 0;
+          if (i > 1 && out.text === previous) break;
           parts.push(`[Iteration ${i}/${maxIterations}]
-${out}`);
-          previous = out;
+${out.text}`);
+          previous = out.text;
         }
         output += parts.join("\n\n");
       } else {
-        output += await produceWithRetries(userContent);
+        const out = await produceWithRetries(userContent);
+        agentTokens += out.tokens ?? 0;
+        output += out.text;
       }
+      totalTokens += agentTokens;
       outputs.set(agentId, output);
-      trace.push({ agentId, kind: agent.kind, output, durationMs: Date.now() - started });
+      trace.push({
+        agentId,
+        kind: agent.kind,
+        output,
+        durationMs: Date.now() - started,
+        ...agentTokens > 0 ? { tokens: agentTokens } : {}
+      });
       context = `${context}
 
 [${agentId}]: ${output}`;
@@ -387,7 +414,8 @@ ${out}`);
       site: manifest.site_name ?? "Open Agentic Site",
       network: network.id,
       trace,
-      finalOutput: trace[trace.length - 1]?.output ?? ""
+      finalOutput: trace[trace.length - 1]?.output ?? "",
+      ...totalTokens > 0 ? { totalTokens } : {}
     };
   }
 

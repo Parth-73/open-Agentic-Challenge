@@ -89,7 +89,9 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
                       key={run.runId}
                       type="button"
                       onClick={() => setSelectedRunId(run.runId)}
-                      title={`${run.timestamp} · ${log?.status ?? "skipped"} (${log?.durationMs ?? 0}ms)`}
+                      title={`${run.timestamp} · ${log?.status ?? "skipped"} (${log?.durationMs ?? 0}ms${
+                        log?.attempts && log.attempts > 1 ? `, ${log.attempts} attempts` : ""
+                      }${log?.tokens !== undefined ? `, ${log.tokens} tokens` : ""})`}
                       className={`w-3.5 h-3.5 rounded-sm ${color} ${
                         isSelected ? "ring-2 ring-indigo-400" : "opacity-85 hover:opacity-100"
                       }`}
@@ -107,7 +109,13 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
           <>
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
               <span>Run: {activeRun.timestamp}</span>
-              <span>Total: {activeRun.totalMs}ms</span>
+              <span>
+                Total: {activeRun.totalMs}ms
+                {(() => {
+                  const runTokens = activeRun.logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0);
+                  return runTokens > 0 ? ` · ${runTokens} tokens` : "";
+                })()}
+              </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {activeRun.logs.map((log) => (
@@ -123,6 +131,7 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
                       }
                     >
                       {log.durationMs}ms
+                      {log.tokens !== undefined ? ` · ${log.tokens} tok` : ""}
                     </span>
                   </div>
                   <p className="text-slate-400 mt-1 line-clamp-3 whitespace-pre-wrap">

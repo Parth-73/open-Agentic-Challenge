@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   callByokChat,
+  callByokChatWithUsage,
   parseByokConfig,
   resolveChatEndpoint,
   type ByokConfig,
@@ -140,5 +141,47 @@ describe("byok key persistence modes", () => {
     expect(loadByokConfig().apiKey).toBe("");
     session.setItem = originalSet;
     vi.unstubAllGlobals();
+  });
+});
+
+describe("byok token usage", () => {
+  it("parses explicit total_tokens from provider responses", async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "hi" } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )) as unknown as typeof fetch;
+    const result = await callByokChatWithUsage(BASE, "sys", "user", { fetchImpl });
+    expect(result.content).toBe("hi");
+    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+  });
+
+  it("sums prompt and completion tokens when total_tokens is missing and ignores invalid usage", async () => {
+    const sumFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "ok" } }],
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )) as unknown as typeof fetch;
+    expect((await callByokChatWithUsage(BASE, "sys", "user", { fetchImpl: sumFetch })).usage).toEqual({
+      promptTokens: 7,
+      completionTokens: 3,
+      totalTokens: 10,
+    });
+
+    const badFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "ok" } }],
+          usage: { total_tokens: -5, prompt_tokens: "nope" },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )) as unknown as typeof fetch;
+    expect((await callByokChatWithUsage(BASE, "sys", "user", { fetchImpl: badFetch })).usage).toBeUndefined();
   });
 });

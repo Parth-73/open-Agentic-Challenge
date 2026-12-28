@@ -157,14 +157,45 @@ export interface ChatCallOptions {
   fetchImpl?: typeof fetch;
 }
 
-export async function callByokChat(
+export interface ChatUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens: number;
+}
+
+export interface ChatResult {
+  content: string;
+  usage?: ChatUsage;
+}
+
+function parseUsage(raw: unknown): ChatUsage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const num = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const promptTokens = num(record.prompt_tokens);
+  const completionTokens = num(record.completion_tokens);
+  const explicitTotal = num(record.total_tokens);
+  if (promptTokens === undefined && completionTokens === undefined && explicitTotal === undefined) {
+    return undefined;
+  }
+  const totalTokens =
+    explicitTotal !== undefined
+      ? explicitTotal
+      : (promptTokens ?? 0) + (completionTokens ?? 0);
+  return { promptTokens, completionTokens, totalTokens };
+}
+
+export async function callByokChatWithUsage(
   config: ByokConfig,
   systemPrompt: string,
   userPrompt: string,
   options: ChatCallOptions = {}
-): Promise<string> {
+): Promise<ChatResult> {
   if (config.provider === "demo") {
-    return `[Demo Mode] Processed "${userPrompt.slice(0, 80)}" using node instructions: ${systemPrompt}`;
+    return {
+      content: `[Demo Mode] Processed "${userPrompt.slice(0, 80)}" using node instructions: ${systemPrompt}`,
+    };
   }
 
   const endpoint = resolveChatEndpoint(config);
@@ -204,6 +235,19 @@ export async function callByokChat(
 
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
+    usage?: unknown;
   };
-  return data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
+  const content = data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
+  const usage = parseUsage(data.usage);
+  return usage ? { content, usage } : { content };
+}
+
+export async function callByokChat(
+  config: ByokConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  options: ChatCallOptions = {}
+): Promise<string> {
+  const result = await callByokChatWithUsage(config, systemPrompt, userPrompt, options);
+  return result.content;
 }

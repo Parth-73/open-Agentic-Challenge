@@ -1,5 +1,10 @@
 import type { AgentDagEdge, AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from "../types/dag";
-import { ByokRequestError, callByokChat, type ByokConfig } from "./byok";
+import {
+  ByokRequestError,
+  callByokChat,
+  callByokChatWithUsage,
+  type ByokConfig,
+} from "./byok";
 import { DEFAULT_FETCH_TIMEOUT_MS, RequestTimeoutError, fetchWithTimeout } from "./fetchTimeout";
 import { layoutDagNodes } from "../utils/layoutDag";
 
@@ -11,6 +16,8 @@ export interface NodeRunLog {
   output: string;
   /** Number of attempts made (1 + retries used). */
   attempts?: number;
+  /** Total LLM tokens reported by the provider, when available. */
+  tokens?: number;
 }
 
 export interface ExecuteDagOptions {
@@ -189,7 +196,9 @@ export async function executeDagInBrowser(
     }
   };
 
-  const runNode = async (node: AgentDagNode): Promise<string> => {
+  const runNode = async (
+    node: AgentDagNode
+  ): Promise<{ output: string; tokens?: number }> => {
     const parentOutputs = (deps.get(node.id) ?? [])
       .map((source) => `${source}: ${outputs.get(source) ?? ""}`)
       .filter((line) => !line.endsWith(": "))
@@ -257,6 +266,7 @@ export async function executeDagInBrowser(
     const basePrompt = result
       ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}`
       : combinedPrompt;
+    let tokensUsed = 0;
 
     if (node.data.kind === "loop") {
       const rawIterations = node.data.maxIterations ?? 2;
@@ -271,29 +281,37 @@ export async function executeDagInBrowser(
           i === 1
             ? basePrompt
             : `${basePrompt}\n\nPrevious iteration output:\n${previous}\n\nRefine or continue the solution.`;
-        const out = await callByokChat(
+        const out = await callByokChatWithUsage(
           byok,
           node.data.instructions ?? node.data.label,
           prompt,
           { signal: options.signal, timeoutMs, fetchImpl }
         );
-        if (i > 1 && out === previous) {
+        tokensUsed += out.usage?.totalTokens ?? 0;
+        if (i > 1 && out.content === previous) {
           // Stable output: no need to burn further iterations.
           break;
         }
-        iterationOutputs.push(`[Iteration ${i}/${maxIterations}]\n${out}`);
-        previous = out;
+        iterationOutputs.push(`[Iteration ${i}/${maxIterations}]\n${out.content}`);
+        previous = out.content;
       }
-      return result + iterationOutputs.join("\n\n");
+      return {
+        output: result + iterationOutputs.join("\n\n"),
+        ...(tokensUsed > 0 ? { tokens: tokensUsed } : {}),
+      };
     }
 
-    const llmOut = await callByokChat(
+    const llmOut = await callByokChatWithUsage(
       byok,
       node.data.instructions ?? node.data.label,
       basePrompt,
       { signal: options.signal, timeoutMs, fetchImpl }
     );
-    return result + llmOut;
+    tokensUsed += llmOut.usage?.totalTokens ?? 0;
+    return {
+      output: result + llmOut.content,
+      ...(tokensUsed > 0 ? { tokens: tokensUsed } : {}),
+    };
   };
 
   try {
@@ -352,12 +370,15 @@ export async function executeDagInBrowser(
           let attempts = 0;
           let success = false;
           let result = "";
+          let tokens: number | undefined;
           let lastError: unknown = null;
 
           while (attempts < maxAttempts) {
             attempts += 1;
             try {
-              result = await runNode(node);
+              const runResult = await runNode(node);
+              result = runResult.output;
+              tokens = runResult.tokens;
               success = true;
               break;
             } catch (err) {
@@ -383,6 +404,7 @@ export async function executeDagInBrowser(
               durationMs,
               output: result,
               attempts,
+              ...(tokens !== undefined ? { tokens } : {}),
             });
           } else {
             const msg = lastError instanceof Error ? lastError.message : String(lastError);

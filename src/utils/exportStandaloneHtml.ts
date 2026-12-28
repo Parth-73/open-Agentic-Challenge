@@ -72,7 +72,18 @@ const RUNNER_SCRIPT = String.raw`
     }).then(function (json) {
       var choice = json.choices && json.choices[0];
       var content = choice && choice.message && choice.message.content;
-      return (content || "(empty response)").trim();
+      var usage = json.usage;
+      var tokens = 0;
+      if (usage && typeof usage === "object") {
+        if (typeof usage.total_tokens === "number" && isFinite(usage.total_tokens) && usage.total_tokens >= 0) {
+          tokens = usage.total_tokens;
+        } else {
+          var pt = typeof usage.prompt_tokens === "number" && usage.prompt_tokens >= 0 ? usage.prompt_tokens : 0;
+          var ct = typeof usage.completion_tokens === "number" && usage.completion_tokens >= 0 ? usage.completion_tokens : 0;
+          tokens = pt + ct;
+        }
+      }
+      return { content: (content || "(empty response)").trim(), tokens: tokens };
     });
   }
 
@@ -85,6 +96,8 @@ const RUNNER_SCRIPT = String.raw`
     var ordered = orderAgents();
     var outputs = {};
     var lines = [];
+    var totalTokens = 0;
+    var runTokens = 0;
     runBtn.disabled = true;
     out.textContent = "Running " + ordered.length + " agent(s)...";
     try {
@@ -116,13 +129,16 @@ const RUNNER_SCRIPT = String.raw`
           }
         });
         var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "") + (livePayload ? "\n\nFetched Live Payload:\n" + livePayload : "");
+        runTokens = 0;
         var produceOnce = async function (promptText) {
           var retries = Math.min(3, Math.max(0, Math.floor(Number(agent.retries) || 0)));
           var attempt = 0;
           for (;;) {
             try {
               if (!key) return "[Offline Demo] " + id + ": " + agent.instructions;
-              return await callLLM(cfg, agent.instructions || id, promptText);
+              var llmResult = await callLLM(cfg, agent.instructions || id, promptText);
+              runTokens += llmResult.tokens || 0;
+              return llmResult.content;
             } catch (llmErr) {
               attempt += 1;
               var statusMatch = llmErr && llmErr.message ? llmErr.message.match(/failed \((\d+)\)/) : null;
@@ -151,7 +167,12 @@ const RUNNER_SCRIPT = String.raw`
         }
         if (livePayload) output = livePayload + "\n\n" + output;
         outputs[id] = output;
-        lines.push("[" + id + "]\n" + output);
+        totalTokens += runTokens;
+        lines.push("[" + id + "]" + (runTokens > 0 ? " (" + runTokens + " tokens)" : "") + "\n" + output);
+        out.textContent = lines.join("\n\n");
+      }
+      if (totalTokens > 0) {
+        lines.push("Total tokens: " + totalTokens);
         out.textContent = lines.join("\n\n");
       }
     } catch (err) {
