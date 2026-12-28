@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   addEdge,
   applyEdgeChanges,
@@ -55,6 +55,7 @@ export function useDagWorkspace() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [watchMode, setWatchMode] = useState(false);
+  const runAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     try {
@@ -357,6 +358,9 @@ export function useDagWorkspace() {
   };
 
   const handleRun = useCallback(async () => {
+    if (runAbortRef.current) return;
+    const controller = new AbortController();
+    runAbortRef.current = controller;
     setIsRunning(true);
     setLogs([]);
     setActiveTab("runs");
@@ -374,7 +378,9 @@ export function useDagWorkspace() {
 
     try {
       const start = performance.now();
-      const runLogs = await executeDagInBrowser(activeDag, runInput, byok, updateNodeStatus);
+      const runLogs = await executeDagInBrowser(activeDag, runInput, byok, updateNodeStatus, {
+        signal: controller.signal,
+      });
       setLogs(runLogs);
       setRunHistory(
         saveRunRecord({
@@ -386,9 +392,21 @@ export function useDagWorkspace() {
         })
       );
     } finally {
+      if (runAbortRef.current === controller) runAbortRef.current = null;
       setIsRunning(false);
     }
   }, [activeDag, runInput, byok]);
+
+  const handleCancelRun = useCallback(() => {
+    runAbortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      runAbortRef.current?.abort();
+      runAbortRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!watchMode) return;
@@ -465,6 +483,7 @@ export function useDagWorkspace() {
     handleResetStatus,
     handleImportBundle,
     handleRun,
+    handleCancelRun,
     downloadJson,
     handleDownloadHtml,
     updateNode: (updated: AgentDagNode) =>

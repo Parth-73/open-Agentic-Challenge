@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { callByokChat, PROVIDER_DEFAULTS, type ByokConfig, type ByokProvider } from "../runtime/byok";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -13,6 +13,11 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
   const [draft, setDraft] = useState<ByokConfig>(config);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const testAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => testAbortRef.current?.abort();
+  }, []);
 
   const handleProviderChange = (provider: ByokProvider) => {
     const defaults = PROVIDER_DEFAULTS[provider];
@@ -26,17 +31,26 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
   };
 
   const handleTestKey = async () => {
+    testAbortRef.current?.abort();
+    const controller = new AbortController();
+    testAbortRef.current = controller;
     setTesting(true);
     setTestStatus(null);
+    const started = performance.now();
     try {
-      const reply = await callByokChat(draft, "Reply with only: OK", "Ping");
-      setTestStatus({ ok: true, msg: `Connected: ${reply.slice(0, 60)}` });
+      const reply = await callByokChat(draft, "Reply with only: OK", "Ping", {
+        signal: controller.signal,
+        timeoutMs: 15_000,
+      });
+      const elapsed = Math.round(performance.now() - started);
+      setTestStatus({ ok: true, msg: `Connected in ${elapsed}ms: ${reply.slice(0, 60)}` });
     } catch (err) {
       setTestStatus({
         ok: false,
         msg: err instanceof Error ? err.message : "Connection failed",
       });
     } finally {
+      if (testAbortRef.current === controller) testAbortRef.current = null;
       setTesting(false);
     }
   };
@@ -48,7 +62,8 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
           <div>
             <h2 className="text-sm font-bold text-zinc-100">BYOK LLM &amp; Router Settings</h2>
             <p className="text-[11px] text-zinc-400">
-              Keys are stored strictly in your browser&apos;s localStorage.
+              Keys stay in this browser&apos;s localStorage and are sent only to the provider you
+              choose. Avoid saving keys on shared machines.
             </p>
           </div>
           <Button variant="ghost" size="sm" onClick={onClose}>

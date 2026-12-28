@@ -23,6 +23,7 @@ export default function App() {
         }
         onOpenByok={() => setShowByok(true)}
         onRun={ws.handleRun}
+        onCancelRun={ws.handleCancelRun}
       />
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">

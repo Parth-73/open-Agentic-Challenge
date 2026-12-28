@@ -1,4 +1,4 @@
-import { Download, KeyRound, Play, ExternalLink, Radio } from "lucide-react";
+import { Download, KeyRound, Play, ExternalLink, Radio, Square } from "lucide-react";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { PROVIDER_DEFAULTS, type ByokConfig } from "../runtime/byok";
@@ -11,6 +11,7 @@ interface TopBarProps {
   onExportBundle: () => void;
   onOpenByok: () => void;
   onRun: () => void;
+  onCancelRun: () => void;
 }
 
 export function TopBar({
@@ -21,6 +22,7 @@ export function TopBar({
   onExportBundle,
   onOpenByok,
   onRun,
+  onCancelRun,
 }: TopBarProps) {
   return (
     <header className="border-b-2 border-zinc-700 bg-[#1A1A1E] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
@@ -64,10 +66,17 @@ export function TopBar({
           <Radio className={`w-3.5 h-3.5 ${watchMode ? "animate-pulse" : ""}`} />
           {watchMode ? "Watching (30s)" : "Watch 30s"}
         </Button>
-        <Button disabled={isRunning} onClick={onRun}>
-          <Play className="w-3.5 h-3.5" />
-          {isRunning ? "Running..." : "Run in Browser"}
-        </Button>
+        {isRunning ? (
+          <Button variant="destructive" onClick={onCancelRun} title="Abort the current run">
+            <Square className="w-3.5 h-3.5" />
+            Cancel Run
+          </Button>
+        ) : (
+          <Button onClick={onRun}>
+            <Play className="w-3.5 h-3.5" />
+            Run in Browser
+          </Button>
+        )}
       </div>
     </header>
   );
