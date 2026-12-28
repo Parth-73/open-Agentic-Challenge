@@ -189,3 +189,57 @@ describe("standalone runner gate and loop", () => {
     expect(out.textContent).toContain("[Iteration 3/3]");
   });
 });
+
+describe("standalone runner data_fetch", () => {
+  it("fetches data_url and includes the payload in output", async () => {
+    const { manifest, network } = compileDagToAgenticSpec({
+      id: "df",
+      name: "DF",
+      description: "DF",
+      nodes: [
+        {
+          id: "fetch",
+          type: "data_fetch",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Fetch",
+            kind: "data_fetch",
+            instructions: "Normalize",
+            dataUrl: "https://api.example.test/data.json",
+            status: "idle",
+          },
+        },
+      ],
+      edges: [],
+    });
+    const html = buildStandaloneHtml(manifest, network);
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/)!;
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/)!;
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch[1] },
+      out,
+      run,
+      prompt: { value: "q" },
+      key: { value: "" },
+      "base-url": { value: "https://api.example.test/v1" },
+      model: { value: "m" },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    const calls: string[] = [];
+    const mockFetch = async (url: string | URL | Request) => {
+      calls.push(String(url));
+      if (String(url) === "https://api.example.test/data.json") {
+        return new Response("LIVE-PAYLOAD", { status: 200 });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    new Function("document", "fetch", runnerMatch[1])(doc, mockFetch);
+    await run.onclick!();
+
+    expect(calls).toContain("https://api.example.test/data.json");
+    expect(out.textContent).toContain("LIVE-PAYLOAD");
+    expect(out.textContent).toContain("[Offline Demo]");
+  });
+});

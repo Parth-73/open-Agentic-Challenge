@@ -27,6 +27,8 @@ export interface CompiledNetworkJson {
       tools: string[];
       downstream: string[];
       peer_manifest_url?: string;
+      /** Data Fetch nodes: live JSON/text endpoint. */
+      data_url?: string;
       /** Gate nodes: downstream execution only proceeds when true. */
       gate_approved?: boolean;
       /** Loop nodes: bounded iterations (clamped to 1..5 at runtime). */
@@ -172,6 +174,9 @@ export function compileDagToAgenticSpec(dag: AgentDagSpec): {
       tools: downstreamById.get(node.id) ?? [],
       downstream: downstreamById.get(node.id) ?? [],
       ...(node.data.peerManifestUrl ? { peer_manifest_url: node.data.peerManifestUrl } : {}),
+      ...(node.data.kind === "data_fetch" && node.data.dataUrl?.trim()
+        ? { data_url: node.data.dataUrl.trim() }
+        : {}),
       ...(node.data.kind === "gate" && typeof node.data.gateApproved === "boolean"
         ? { gate_approved: node.data.gateApproved }
         : {}),

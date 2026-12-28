@@ -95,13 +95,27 @@ const RUNNER_SCRIPT = String.raw`
         if (agent.kind === "gate" && agent.gate_approved !== true) {
           throw new Error("Approval Gate \"" + id + "\" blocked execution.");
         }
+        var livePayload = "";
+        if (agent.kind === "data_fetch" && agent.data_url) {
+          try {
+            var dataRes = await fetch(agent.data_url);
+            if (dataRes.ok) {
+              var rawData = await dataRes.text();
+              livePayload = "[Live Data from " + agent.data_url + "]:\n" + rawData.slice(0, 1500);
+            } else {
+              livePayload = "[Data Fetch HTTP " + dataRes.status + " from " + agent.data_url + "]";
+            }
+          } catch (dataErr) {
+            livePayload = "[Data Fetch failed for " + agent.data_url + "]";
+          }
+        }
         var upstream = [];
         Object.keys(agents).forEach(function (source) {
           if ((agents[source].downstream || []).indexOf(id) >= 0 && outputs[source]) {
             upstream.push("[" + source + "]: " + outputs[source]);
           }
         });
-        var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "");
+        var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "") + (livePayload ? "\n\nFetched Live Payload:\n" + livePayload : "");
         var produceOnce = function (promptText) {
           if (!key) return Promise.resolve("[Offline Demo] " + id + ": " + agent.instructions);
           return callLLM(cfg, agent.instructions || id, promptText);
@@ -122,6 +136,7 @@ const RUNNER_SCRIPT = String.raw`
         } else {
           output = await produceOnce(userPrompt);
         }
+        if (livePayload) output = livePayload + "\n\n" + output;
         outputs[id] = output;
         lines.push("[" + id + "]\n" + output);
         out.textContent = lines.join("\n\n");

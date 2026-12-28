@@ -152,6 +152,24 @@
           prefix += `[Peer unreachable: ${agent.peer_manifest_url}] `;
         }
       }
+      if (agent.kind === "data_fetch" && agent.data_url) {
+        try {
+          const dataUrl = resolveAgainstBase(agent.data_url, base);
+          const dataRes = await fetchWithTimeout(fetchImpl, dataUrl, {}, timeoutMs, options.signal);
+          if (dataRes.ok) {
+            const rawText = await dataRes.text();
+            prefix += `[Live Data from ${agent.data_url}]:
+${rawText.slice(0, 1500)}
+
+`;
+          } else {
+            prefix += `[Data Fetch HTTP ${dataRes.status} from ${agent.data_url}] `;
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "unknown error";
+          prefix += `[Data Fetch failed for ${agent.data_url}: ${reason}] `;
+        }
+      }
       const upstream = buildUpstreamContext(network, agentId, outputs);
       const userContent = [context, upstream ? `Upstream Context:
 ${upstream}` : ""].filter(Boolean).join("\n\n");
@@ -170,6 +188,11 @@ ${upstream}` : ""].filter(Boolean).join("\n\n");
         if (config.apiKey.trim()) {
           headers["Authorization"] = `Bearer ${config.apiKey.trim()}`;
         }
+        const fetchedPayload = prefix.trim();
+        const promptWithPayload = fetchedPayload ? `${promptText}
+
+Fetched Live Payload:
+${fetchedPayload}` : promptText;
         const llmRes = await fetchWithTimeout(
           fetchImpl,
           endpoint,
@@ -180,7 +203,7 @@ ${upstream}` : ""].filter(Boolean).join("\n\n");
               model: config.model,
               messages: [
                 { role: "system", content: agent.instructions },
-                { role: "user", content: promptText }
+                { role: "user", content: promptWithPayload }
               ],
               temperature: 0.3
             })

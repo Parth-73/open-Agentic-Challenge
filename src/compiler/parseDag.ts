@@ -169,6 +169,9 @@ export function parseNetworkJson(jsonText: string): CompiledNetworkJson | null {
       ...(typeof rawAgent.peer_manifest_url === "string"
         ? { peer_manifest_url: rawAgent.peer_manifest_url }
         : {}),
+      ...(typeof rawAgent.data_url === "string" && rawAgent.data_url.trim()
+        ? { data_url: rawAgent.data_url.trim() }
+        : {}),
       ...(typeof rawAgent.gate_approved === "boolean"
         ? { gate_approved: rawAgent.gate_approved }
         : {}),

@@ -328,6 +328,7 @@ export function useDagWorkspace() {
             kind,
             instructions: agent.instructions,
             peerManifestUrl: agent.peer_manifest_url,
+            ...(agent.data_url ? { dataUrl: agent.data_url } : {}),
             ...(agent.gate_approved !== undefined ? { gateApproved: agent.gate_approved } : {}),
             ...(agent.max_iterations !== undefined ? { maxIterations: agent.max_iterations } : {}),
             status: "idle",

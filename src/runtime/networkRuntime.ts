@@ -17,6 +17,7 @@ export interface AgentNetworkAgent {
   tools?: string[];
   downstream?: string[];
   peer_manifest_url?: string;
+  data_url?: string;
   gate_approved?: boolean;
   max_iterations?: number;
 }
@@ -202,6 +203,22 @@ export async function runAgentNetwork(
       }
     }
 
+    if (agent.kind === "data_fetch" && agent.data_url) {
+      try {
+        const dataUrl = resolveAgainstBase(agent.data_url, base);
+        const dataRes = await fetchWithTimeout(fetchImpl, dataUrl, {}, timeoutMs, options.signal);
+        if (dataRes.ok) {
+          const rawText = await dataRes.text();
+          prefix += `[Live Data from ${agent.data_url}]:\n${rawText.slice(0, 1500)}\n\n`;
+        } else {
+          prefix += `[Data Fetch HTTP ${dataRes.status} from ${agent.data_url}] `;
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "unknown error";
+        prefix += `[Data Fetch failed for ${agent.data_url}: ${reason}] `;
+      }
+    }
+
     const upstream = buildUpstreamContext(network, agentId, outputs);
     const userContent = [context, upstream ? `Upstream Context:\n${upstream}` : ""]
       .filter(Boolean)
@@ -222,6 +239,10 @@ export async function runAgentNetwork(
       if (config.apiKey.trim()) {
         headers["Authorization"] = `Bearer ${config.apiKey.trim()}`;
       }
+      const fetchedPayload = prefix.trim();
+      const promptWithPayload = fetchedPayload
+        ? `${promptText}\n\nFetched Live Payload:\n${fetchedPayload}`
+        : promptText;
       const llmRes = await fetchWithTimeout(
         fetchImpl,
         endpoint,
@@ -232,7 +253,7 @@ export async function runAgentNetwork(
             model: config.model,
             messages: [
               { role: "system", content: agent.instructions },
-              { role: "user", content: promptText },
+              { role: "user", content: promptWithPayload },
             ],
             temperature: 0.3,
           }),

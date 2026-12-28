@@ -268,3 +268,59 @@ describe("networkRuntime gate and loop", () => {
     expect(result.trace[0].output).not.toContain("[Iteration 2/5]");
   });
 });
+
+describe("networkRuntime data_fetch", () => {
+  it("fetches live data_url and feeds it into the agent prompt and output", async () => {
+    const llmPrompts: string[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://site.test/agent-manifest.json") {
+        return jsonResponse({
+          site_name: "Site",
+          networks: [{ id: "n", network_file: "/n.network.json" }],
+        });
+      }
+      if (url === "https://site.test/n.network.json") {
+        return jsonResponse({
+          id: "n",
+          front_agent: "fetch",
+          agents: {
+            fetch: {
+              instructions: "Normalize prices",
+              kind: "data_fetch",
+              data_url: "https://api.example.test/prices.json",
+              downstream: ["analyze"],
+            },
+            analyze: { instructions: "Analyze", kind: "causal_agent" },
+          },
+        });
+      }
+      if (url === "https://api.example.test/prices.json") {
+        return new Response("PRICE=42", { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body));
+      llmPrompts.push(body.messages[1].content);
+      return jsonResponse({ choices: [{ message: { content: `analysis-${llmPrompts.length}` } }] });
+    }) as unknown as typeof fetch;
+
+    const byok: ByokConfig = {
+      provider: "openai",
+      apiKey: "k",
+      baseUrl: "https://api.example.test/v1",
+      model: "m",
+    };
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl }
+    );
+
+    expect(llmPrompts[0]).toContain("PRICE=42");
+    expect(llmPrompts[0]).toContain("Fetched Live Payload");
+    expect(result.trace[0].output).toContain("[Live Data from https://api.example.test/prices.json]");
+    expect(result.trace[0].output).toContain("analysis-1");
+    expect(result.trace[1].output).toBe("analysis-2");
+  });
+});

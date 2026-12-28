@@ -200,3 +200,33 @@ describe("specCompiler gate/loop metadata", () => {
     expect(first.max_iterations).toBeUndefined();
   });
 });
+
+describe("specCompiler data_url metadata", () => {
+  it("compiles data_url for data_fetch nodes and round-trips via parser", async () => {
+    const { parseNetworkJson } = await import("../parseDag");
+    const dag = {
+      id: "df",
+      name: "DF",
+      description: "DF",
+      nodes: [
+        {
+          id: "fetch",
+          type: "data_fetch" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Fetch",
+            kind: "data_fetch" as const,
+            instructions: "fetch",
+            dataUrl: "  https://api.example.com/prices.json  ",
+            status: "idle" as const,
+          },
+        },
+      ],
+      edges: [],
+    };
+    const { network } = compileDagToAgenticSpec(dag);
+    expect(network.agents.fetch.data_url).toBe("https://api.example.com/prices.json");
+    const parsed = parseNetworkJson(JSON.stringify(network));
+    expect(parsed?.agents.fetch.data_url).toBe("https://api.example.com/prices.json");
+  });
+});
