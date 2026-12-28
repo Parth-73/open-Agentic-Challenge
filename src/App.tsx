@@ -102,6 +102,7 @@ export default function App() {
       {showPeerExplorer && (
         <PeerExplorerModal
           byok={ws.byok}
+          currentDag={ws.activeDag}
           onImportNetwork={ws.handleImportNetwork}
           onClose={() => setShowPeerExplorer(false)}
         />

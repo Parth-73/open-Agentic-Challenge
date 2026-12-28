@@ -5,18 +5,26 @@ import type { AgentManifest, NetworkRunResult } from "../runtime/networkRuntime"
 import { runAgentNetwork } from "../runtime/networkRuntime";
 import { formatUsd } from "../runtime/pricing";
 import { fetchPeerManifest, fetchPeerNetwork, resolvePeerUrl } from "../runtime/peerDiscovery";
-import type { NetworkDagInput } from "../utils/networkToDag";
+import { networkToDagSpec, type NetworkDagInput } from "../utils/networkToDag";
+import { diffDagSpecs, type DagDiff } from "../utils/dagDiff";
+import type { AgentDagSpec } from "../types/dag";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 
 interface PeerExplorerModalProps {
   byok: ByokConfig;
+  currentDag: AgentDagSpec;
   onImportNetwork: (network: NetworkDagInput) => boolean;
   onClose: () => void;
 }
 
-export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplorerModalProps) {
+export function PeerExplorerModal({
+  byok,
+  currentDag,
+  onImportNetwork,
+  onClose,
+}: PeerExplorerModalProps) {
   const [manifestUrl, setManifestUrl] = useState("/agent-manifest.json");
   const [manifest, setManifest] = useState<AgentManifest | null>(null);
   const [resolvedManifestUrl, setResolvedManifestUrl] = useState("");
@@ -28,6 +36,12 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [runResult, setRunResult] = useState<NetworkRunResult | null>(null);
+  const [preview, setPreview] = useState<{
+    networkId: string;
+    network: NetworkDagInput;
+    dag: AgentDagSpec;
+    diff: DagDiff;
+  } | null>(null);
 
   const handleLoadManifest = async () => {
     setLoadingManifest(true);
@@ -35,6 +49,7 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
     setNotice(null);
     setRunResult(null);
     setManifest(null);
+    setPreview(null);
     try {
       const resolved = resolvePeerUrl(manifestUrl);
       const nextManifest = await fetchPeerManifest(manifestUrl);
@@ -50,23 +65,39 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
     }
   };
 
-  const handleImportNetwork = async (networkId: string) => {
+  const handlePreviewNetwork = async (networkId: string) => {
     setBusyNetworkId(networkId);
     setError(null);
     setNotice(null);
+    setPreview(null);
     try {
       const { network } = await fetchPeerNetwork(manifestUrl, networkId);
-      const imported = onImportNetwork(network);
-      if (!imported) {
-        setError(`Network "${networkId}" could not be imported (no usable agents).`);
+      const dag = networkToDagSpec(network);
+      if (dag.nodes.length === 0) {
+        setError(`Network "${networkId}" has no usable agents to import.`);
         return;
       }
-      onClose();
+      setPreview({
+        networkId,
+        network,
+        dag,
+        diff: diffDagSpecs(currentDag, dag),
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to import network");
+      setError(err instanceof Error ? err.message : "Failed to load network preview");
     } finally {
       setBusyNetworkId(null);
     }
+  };
+
+  const handleConfirmImport = () => {
+    if (!preview) return;
+    const imported = onImportNetwork(preview.network);
+    if (!imported) {
+      setError(`Network "${preview.networkId}" could not be imported (no usable agents).`);
+      return;
+    }
+    onClose();
   };
 
   const handleRunNetwork = async (networkId: string) => {
@@ -184,10 +215,10 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
                       variant="secondary"
                       size="sm"
                       disabled={busy}
-                      onClick={() => handleImportNetwork(network.id)}
+                      onClick={() => handlePreviewNetwork(network.id)}
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Import to Canvas
+                      Preview Import
                     </Button>
                     <Button
                       variant="secondary"
@@ -202,6 +233,110 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {preview && (
+          <div className="rounded-sm border-2 border-cyan-700 bg-[#121215] p-3 space-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-cyan-200">
+                  Import Preview: {preview.dag.name}
+                </div>
+                <div className="text-[10px] font-mono text-zinc-500">
+                  {preview.dag.nodes.length} nodes · {preview.dag.edges.length} edges vs current canvas
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setPreview(null)}>
+                  Cancel
+                </Button>
+                <Button variant="default" size="sm" onClick={handleConfirmImport}>
+                  Confirm Import
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+              <span className="px-1.5 py-0.5 rounded-sm border border-lime-700 bg-lime-950/60 text-lime-300">
+                +{preview.diff.summary.added} added
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-amber-700 bg-amber-950/60 text-amber-300">
+                ~{preview.diff.summary.changed} changed
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-400">
+                -{preview.diff.summary.removed} removed
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                ={preview.diff.summary.unchanged} unchanged
+              </span>
+              <span className="px-1.5 py-0.5 rounded-sm border border-cyan-700 bg-cyan-950/60 text-cyan-300">
+                edges +{preview.diff.summary.edgesAdded} / -{preview.diff.summary.edgesRemoved}
+              </span>
+            </div>
+
+            <div className="max-h-48 overflow-y-auto space-y-1">
+              {preview.diff.nodes.map((node) => {
+                const dagNode = preview.dag.nodes.find((n) => n.id === node.nodeId);
+                const meta = dagNode
+                  ? [
+                      dagNode.data.kind === "gate"
+                        ? dagNode.data.gateApproved === true
+                          ? "gate:approved"
+                          : "gate:blocked"
+                        : "",
+                      dagNode.data.kind === "loop"
+                        ? `loop:max ${dagNode.data.maxIterations ?? 2}`
+                        : "",
+                      dagNode.data.retries
+                        ? `retries:${dagNode.data.retries}`
+                        : "",
+                      dagNode.data.dataUrl ? `data:${dagNode.data.dataUrl}` : "",
+                      dagNode.data.peerManifestUrl
+                        ? `peer:${dagNode.data.peerManifestUrl}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  : "";
+                const badge =
+                  node.verdict === "added"
+                    ? { symbol: "+", cls: "text-lime-300" }
+                    : node.verdict === "removed"
+                      ? { symbol: "-", cls: "text-zinc-500" }
+                      : node.verdict === "changed"
+                        ? { symbol: "~", cls: "text-amber-300" }
+                        : { symbol: "=", cls: "text-zinc-500" };
+                return (
+                  <div
+                    key={node.nodeId}
+                    className="rounded-sm border border-zinc-800 bg-[#18181b] px-2 py-1 text-[10px] font-mono space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        <span className={badge.cls}>{badge.symbol}</span> {node.label}{" "}
+                        <span className="text-zinc-500">
+                          ({node.kind ?? "causal_agent"})
+                        </span>
+                      </span>
+                      {node.changedFields.length > 0 && (
+                        <span className="text-amber-300 truncate shrink-0">
+                          Δ {node.changedFields.join(", ")}
+                        </span>
+                      )}
+                    </div>
+                    {meta && (
+                      <div className="text-[9px] text-fuchsia-300/90 truncate" title={meta}>
+                        {meta}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-zinc-500">
+              Importing replaces the current canvas with this network.
+            </p>
           </div>
         )}
 
