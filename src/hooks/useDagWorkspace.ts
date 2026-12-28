@@ -458,6 +458,10 @@ export function useDagWorkspace() {
     downloadFile(filename, JSON.stringify(payload, null, 2), "application/json");
   };
 
+  const downloadText = (filename: string, content: string, mime: string) => {
+    downloadFile(filename, content, mime);
+  };
+
   const handleDownloadHtml = () => {
     const html = buildStandaloneHtml(compiled.manifest, compiled.network);
     downloadFile(`${activeDag.id}.index.html`, html, "text/html");
@@ -529,6 +533,7 @@ export function useDagWorkspace() {
     handleRun,
     handleCancelRun,
     downloadJson,
+    downloadText,
     handleDownloadHtml,
     handleShare,
     updateNode: (updated: AgentDagNode) =>

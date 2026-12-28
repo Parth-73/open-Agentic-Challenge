@@ -73,6 +73,9 @@ export default function App() {
 
           <BottomDock
             dagId={ws.activeDag.id}
+            dagName={ws.activeDag.name}
+            model={ws.byok.model}
+            runInput={ws.runInput}
             nodes={ws.activeDag.nodes}
             logs={ws.logs}
             runHistory={ws.runHistory}
@@ -82,6 +85,7 @@ export default function App() {
             activeTab={ws.activeTab}
             onTabChange={ws.setActiveTab}
             onDownloadJson={ws.downloadJson}
+            onDownloadText={ws.downloadText}
             onDownloadHtml={ws.handleDownloadHtml}
           />
         </section>

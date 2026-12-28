@@ -11,9 +11,13 @@ import type {
 } from "../compiler/specCompiler";
 import type { NodeRunLog } from "../runtime/browserRunner";
 import type { AgentDagNode } from "../types/dag";
+import { buildRunReport, formatRunReportMarkdown } from "../utils/runReport";
 
 interface BottomDockProps {
   dagId: string;
+  dagName: string;
+  model?: string;
+  runInput?: string;
   nodes: AgentDagNode[];
   logs: NodeRunLog[];
   runHistory: DagRunRecord[];
@@ -23,11 +27,15 @@ interface BottomDockProps {
   activeTab: "runs" | "grid" | "spec";
   onTabChange: (tab: "runs" | "grid" | "spec") => void;
   onDownloadJson: (filename: string, payload: unknown) => void;
+  onDownloadText: (filename: string, content: string, mime: string) => void;
   onDownloadHtml: () => void;
 }
 
 export function BottomDock({
   dagId,
+  dagName,
+  model,
+  runInput,
   nodes,
   logs,
   runHistory,
@@ -37,6 +45,7 @@ export function BottomDock({
   activeTab,
   onTabChange,
   onDownloadJson,
+  onDownloadText,
   onDownloadHtml,
 }: BottomDockProps) {
   const [heightPx, setHeightPx] = useState(224);
@@ -123,7 +132,58 @@ export function BottomDock({
 
       <div className="flex-1 overflow-y-auto p-3.5 text-xs">
         {activeTab === "runs" ? (
-          <CausalSummaryView logs={logs} isRunning={isRunning} />
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono text-zinc-500">
+                Export the latest run for audits or bug reports
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="font-mono"
+                  disabled={logs.length === 0}
+                  onClick={() => {
+                    const report = buildRunReport({
+                      dagId,
+                      dagName,
+                      nodes,
+                      logs,
+                      model,
+                      runInput,
+                    });
+                    onDownloadJson(`${dagId}.run-report.json`, report);
+                  }}
+                >
+                  Run Report .json
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="font-mono"
+                  disabled={logs.length === 0}
+                  onClick={() => {
+                    const report = buildRunReport({
+                      dagId,
+                      dagName,
+                      nodes,
+                      logs,
+                      model,
+                      runInput,
+                    });
+                    onDownloadText(
+                      `${dagId}.run-report.md`,
+                      formatRunReportMarkdown(report),
+                      "text/markdown"
+                    );
+                  }}
+                >
+                  Run Report .md
+                </Button>
+              </div>
+            </div>
+            <CausalSummaryView logs={logs} isRunning={isRunning} />
+          </div>
         ) : activeTab === "grid" ? (
           <AirflowRunGrid dagId={dagId} nodes={nodes} history={runHistory} />
         ) : (
