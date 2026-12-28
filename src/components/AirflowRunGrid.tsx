@@ -3,6 +3,7 @@ import type { NodeRunLog } from "../runtime/browserRunner";
 import type { AgentDagNode } from "../types/dag";
 import { formatUsd } from "../runtime/pricing";
 import { diffRuns } from "../utils/runDiff";
+import { computeRunAnalytics } from "../utils/runAnalytics";
 
 export interface DagRunRecord {
   runId: string;
@@ -66,6 +67,7 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
         ? dagRuns.find((r) => r.runId === baselineOverride) ?? null
         : autoBaseline;
   const diff = activeRun && baselineRun ? diffRuns(baselineRun, activeRun) : null;
+  const analytics = computeRunAnalytics(dagRuns);
   const activeRunTokens = activeRun
     ? activeRun.logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0)
     : 0;
@@ -87,6 +89,56 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-12 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+        <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+          {analytics.runCount} run{analytics.runCount === 1 ? "" : "s"}
+        </span>
+        <span
+          title="Fraction of runs where every node succeeded"
+          className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300"
+        >
+          Run success {Math.round(analytics.runSuccessRate * 100)}%
+        </span>
+        <span
+          title="Fraction of node executions that succeeded"
+          className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300"
+        >
+          Node success {Math.round(analytics.nodeSuccessRate * 100)}%
+        </span>
+        <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+          Avg {analytics.avgDurationMs}ms
+        </span>
+        {analytics.avgTokensPerRun > 0 && (
+          <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+            Avg {analytics.avgTokensPerRun} tok/run
+          </span>
+        )}
+        {analytics.avgCostUsd !== undefined && (
+          <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+            Avg {formatUsd(analytics.avgCostUsd)}/run
+          </span>
+        )}
+        {analytics.retriedExecutions > 0 && (
+          <span
+            title={`${analytics.avgAttempts.toFixed(2)} attempts per node on average`}
+            className="px-1.5 py-0.5 rounded-sm border border-amber-700 bg-amber-950/50 text-amber-300"
+          >
+            {analytics.retriedExecutions} retried execution
+            {analytics.retriedExecutions === 1 ? "" : "s"}
+          </span>
+        )}
+        {analytics.mostFailedNode && (
+          <span className="px-1.5 py-0.5 rounded-sm border border-rose-700 bg-rose-950/50 text-rose-300">
+            Most failed: {analytics.mostFailedNode.label} ({analytics.mostFailedNode.failures})
+          </span>
+        )}
+        {analytics.slowestNode && analytics.slowestNode.avgDurationMs > 0 && (
+          <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+            Slowest: {analytics.slowestNode.label} (~{analytics.slowestNode.avgDurationMs}ms)
+          </span>
+        )}
+      </div>
+
       <div className="lg:col-span-5 overflow-x-auto">
         <div className="text-[11px] text-slate-400 mb-2">
           Recent Runs (click a column to inspect)
