@@ -23,7 +23,12 @@ interface SidebarControlsProps {
   onSelectTemplate: (tpl: TemplatePreset) => void;
   onGenerateDag: (prompt: string) => void;
   onAddPeerSite: (url: string) => void;
-  onImportBundle: (jsonText: string) => boolean;
+  onImportBundle: (jsonText: string) => {
+    ok: boolean;
+    kind?: "workspace" | "network";
+    name?: string;
+    error?: string;
+  };
 }
 
 export function SidebarControls({
@@ -56,9 +61,19 @@ export function SidebarControls({
       }
       const imported = onImportBundle(reader.result);
       setImportMessage(
-        imported
-          ? { ok: true, text: `Imported network "${file.name}".` }
-          : { ok: false, text: `Import failed: "${file.name}" is not a valid network JSON.` }
+        imported.ok
+          ? {
+              ok: true,
+              text: `Imported ${imported.kind === "workspace" ? "workspace" : "network"} "${
+                imported.name ?? file.name
+              }".`,
+            }
+          : {
+              ok: false,
+              text: `Import failed for "${file.name}": ${
+                imported.error ?? "not a valid network or workspace JSON"
+              }.`,
+            }
       );
       if (fileInputRef.current) fileInputRef.current.value = "";
     };
@@ -81,6 +96,7 @@ export function SidebarControls({
               type="file"
               accept=".json"
               className="hidden"
+              title="Import a network bundle or workspace snapshot"
               onChange={(e) => handleFileImport(e.target.files?.[0])}
             />
           </label>

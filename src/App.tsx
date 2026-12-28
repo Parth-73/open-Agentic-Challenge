@@ -23,6 +23,7 @@ export default function App() {
         onExportBundle={() =>
           ws.downloadJson(`${ws.activeDag.id}.agentic-bundle.json`, ws.compiled)
         }
+        onExportWorkspace={ws.handleExportWorkspace}
         onOpenByok={() => setShowByok(true)}
         onOpenPeerExplorer={() => setShowPeerExplorer(true)}
         onShare={ws.handleShare}

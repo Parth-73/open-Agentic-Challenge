@@ -10,6 +10,7 @@ interface TopBarProps {
   watchMode: boolean;
   onToggleWatch: () => void;
   onExportBundle: () => void;
+  onExportWorkspace: () => void;
   onOpenByok: () => void;
   onOpenPeerExplorer: () => void;
   onShare: () => Promise<boolean>;
@@ -23,6 +24,7 @@ export function TopBar({
   watchMode,
   onToggleWatch,
   onExportBundle,
+  onExportWorkspace,
   onOpenByok,
   onOpenPeerExplorer,
   onShare,
@@ -66,6 +68,14 @@ export function TopBar({
         <Button variant="secondary" onClick={onExportBundle}>
           <Download className="w-3.5 h-3.5" />
           Export Bundle
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={onExportWorkspace}
+          title="Download a full workspace snapshot (DAG, node positions, layout, and run input)"
+        >
+          <Download className="w-3.5 h-3.5 text-lime-400" />
+          Export Workspace
         </Button>
         <Button variant="secondary" onClick={onOpenPeerExplorer} title="Discover and run peer agentic sites">
           <Globe className="w-3.5 h-3.5 text-fuchsia-400" />

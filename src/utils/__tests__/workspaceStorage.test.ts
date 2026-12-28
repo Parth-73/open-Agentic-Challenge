@@ -92,3 +92,17 @@ describe("workspaceStorage", () => {
     ).toContain('"version":2');
   });
 });
+
+describe("workspace snapshot file round-trip", () => {
+  it("serializes and parses an exportable snapshot preserving DAG order, layout, and run input", () => {
+    const dag = DAG_TEMPLATES[1];
+    const raw = serializeWorkspaceSnapshot(dag, "TB", "quarterly review");
+    const parsed = parseWorkspaceSnapshot(raw);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.dag?.id).toBe(dag.id);
+    expect(parsed!.dag?.nodes.map((n) => n.id)).toEqual(dag.nodes.map((n) => n.id));
+    expect(parsed!.layoutDir).toBe("TB");
+    expect(parsed!.runInput).toBe("quarterly review");
+    expect(parsed!.migratedFromLegacy).toBe(false);
+  });
+});

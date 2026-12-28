@@ -32,7 +32,9 @@ import { buildStandaloneHtml } from "../utils/exportStandaloneHtml";
 import { makeUniqueId } from "../utils/ids";
 import {
   loadWorkspace,
+  parseWorkspaceSnapshot,
   saveWorkspace,
+  serializeWorkspaceSnapshot,
   type LayoutDir,
 } from "../utils/workspaceStorage";
 import { canConnectDag } from "../utils/dagEdges";
@@ -362,16 +364,43 @@ export function useDagWorkspace() {
   );
 
   const handleImportBundle = useCallback(
-    (jsonText: string): boolean => {
+    (
+      jsonText: string
+    ): {
+      ok: boolean;
+      kind?: "workspace" | "network";
+      name?: string;
+      error?: string;
+    } => {
+      const snapshot = parseWorkspaceSnapshot(jsonText);
+      if (snapshot?.dag) {
+        const dag = snapshot.dag;
+        replaceDag(dag);
+        setLayoutDir(snapshot.layoutDir);
+        setDagKey(`ws_${Date.now()}`);
+        setRunInput(snapshot.runInput ?? dag.description);
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+        setLogs([]);
+        return { ok: true, kind: "workspace", name: dag.name };
+      }
       try {
         const net = parseNetworkJson(jsonText);
-        if (!net) return false;
-        return handleImportNetwork(net);
+        if (!net) {
+          return {
+            ok: false,
+            error: "not a valid network bundle or workspace snapshot",
+          };
+        }
+        const imported = handleImportNetwork(net);
+        return imported
+          ? { ok: true, kind: "network", name: net.name ?? net.id }
+          : { ok: false, error: "network contains no usable agents" };
       } catch {
-        return false;
+        return { ok: false, error: "could not parse imported JSON" };
       }
     },
-    [handleImportNetwork]
+    [handleImportNetwork, replaceDag]
   );
 
   const handleRun = useCallback(async () => {
@@ -481,6 +510,17 @@ export function useDagWorkspace() {
     downloadFile(`${activeDag.id}.index.html`, html, "text/html");
   };
 
+  const handleExportWorkspace = useCallback(() => {
+    try {
+      const snapshot = JSON.parse(
+        serializeWorkspaceSnapshot(activeDag, layoutDir, runInput)
+      );
+      downloadJson(`${activeDag.id}.workspace.json`, snapshot);
+    } catch {
+      // Serialization only fails if the DAG contains cyclic runtime state.
+    }
+  }, [activeDag, layoutDir, runInput]);
+
   const handleShare = useCallback(async (): Promise<boolean> => {
     try {
       const base =
@@ -562,6 +602,7 @@ export function useDagWorkspace() {
     downloadJson,
     downloadText,
     handleDownloadHtml,
+    handleExportWorkspace,
     handleImportRunHistory,
     handleShare,
     updateNode: (updated: AgentDagNode) =>
