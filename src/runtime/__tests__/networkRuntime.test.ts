@@ -324,3 +324,57 @@ describe("networkRuntime data_fetch", () => {
     expect(result.trace[1].output).toBe("analysis-2");
   });
 });
+
+describe("networkRuntime validation", () => {
+  it("normalizes malformed manifests and rejects non-objects", async () => {
+    const { normalizeManifest } = await import("../networkRuntime");
+    expect(() => normalizeManifest("nope")).toThrow(/Invalid agent-manifest/);
+    expect(() => normalizeManifest(null)).toThrow(/Invalid agent-manifest/);
+    const manifest = normalizeManifest({
+      site_name: "Site",
+      networks: [
+        { id: "ok", network_file: "/ok.json", extra: true },
+        { id: "no-file" },
+        { id: 5, network_file: "/bad.json" },
+        "garbage",
+      ],
+    });
+    expect(manifest.networks).toEqual([{ id: "ok", network_file: "/ok.json" }]);
+  });
+
+  it("normalizes networks, drops invalid agents and dangling downstream refs, and falls back front_agent", async () => {
+    const { normalizeNetwork } = await import("../networkRuntime");
+    expect(() => normalizeNetwork({ agents: "nope" })).toThrow(/missing agents/);
+    expect(() => normalizeNetwork({ agents: {} })).toThrow(/no valid agents/);
+    const net = normalizeNetwork({
+      id: "n",
+      front_agent: "does-not-exist",
+      agents: {
+        a: { instructions: "A", downstream: ["b", "ghost", "a", 42], tools: ["t", 1] },
+        b: "invalid",
+        c: { kind: "gate", gate_approved: true, max_iterations: 3 },
+      },
+    });
+    expect(net.front_agent).toBe("a");
+    expect(Object.keys(net.agents)).toEqual(["a", "c"]);
+    expect(net.agents.a.downstream).toEqual(["b"]);
+    expect(net.agents.a.tools).toEqual(["t"]);
+    expect(net.agents.c.instructions).toBe("c");
+    expect(net.agents.c.gate_approved).toBe(true);
+    expect(net.agents.c.max_iterations).toBe(3);
+  });
+
+  it("surfaces a clear error when a served network JSON is malformed", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("agent-manifest.json")) {
+        return jsonResponse({ site_name: "S", networks: [{ id: "n", network_file: "/n.json" }] });
+      }
+      return jsonResponse({ id: "n", agents: [] });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      runAgentNetwork("/agent-manifest.json", "q", { provider: "demo" }, null, { fetchImpl })
+    ).rejects.toThrow(/missing agents/);
+  });
+});

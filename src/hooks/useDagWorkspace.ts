@@ -24,6 +24,7 @@ import type { AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from ".
 import { layoutDagNodes } from "../utils/layoutDag";
 import { buildStandaloneHtml } from "../utils/exportStandaloneHtml";
 import { makeUniqueId } from "../utils/ids";
+import { canConnectDag } from "../utils/dagEdges";
 
 const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
 const WATCH_INTERVAL_MS = 30_000;
@@ -179,6 +180,7 @@ export function useDagWorkspace() {
 
   const onConnect = useCallback((connection: Connection) => {
     replaceDag((prev) => {
+      if (!canConnectDag(prev.edges, connection)) return prev;
       const nextEdges = addEdge(connection, prev.edges as Edge[]);
       return {
         ...prev,

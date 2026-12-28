@@ -61,6 +61,88 @@ export interface RunNetworkOptions {
   signal?: AbortSignal;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Validates and normalizes an untrusted agent-manifest.json payload. */
+export function normalizeManifest(raw: unknown): AgentManifest {
+  if (!isRecord(raw)) {
+    throw new Error("Invalid agent-manifest.json: expected a JSON object");
+  }
+  const networksRaw = Array.isArray(raw.networks) ? raw.networks : [];
+  const networks: NonNullable<AgentManifest["networks"]> = [];
+  for (const entry of networksRaw) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.id !== "string" || typeof entry.network_file !== "string") continue;
+    if (!entry.id.trim() || !entry.network_file.trim()) continue;
+    networks.push({
+      id: entry.id,
+      network_file: entry.network_file,
+      ...(typeof entry.front_agent === "string" ? { front_agent: entry.front_agent } : {}),
+    });
+  }
+  return {
+    ...(typeof raw.spec_version === "string" ? { spec_version: raw.spec_version } : {}),
+    ...(typeof raw.site_name === "string" ? { site_name: raw.site_name } : {}),
+    networks,
+  };
+}
+
+/** Validates and normalizes an untrusted network JSON payload. */
+export function normalizeNetwork(raw: unknown): AgentNetwork {
+  if (!isRecord(raw) || !isRecord(raw.agents)) {
+    throw new Error("Invalid network definition: missing agents object");
+  }
+  const agents: Record<string, AgentNetworkAgent> = {};
+  for (const [agentId, value] of Object.entries(raw.agents)) {
+    if (!isRecord(value)) continue;
+    const downstream = Array.isArray(value.downstream)
+      ? value.downstream.filter((d): d is string => typeof d === "string" && d !== agentId)
+      : [];
+    const tools = Array.isArray(value.tools)
+      ? value.tools.filter((t): t is string => typeof t === "string")
+      : [];
+    const instructions =
+      typeof value.instructions === "string" && value.instructions.trim()
+        ? value.instructions
+        : agentId;
+    agents[agentId] = {
+      instructions,
+      tools,
+      downstream,
+      ...(typeof value.kind === "string" ? { kind: value.kind } : {}),
+      ...(typeof value.peer_manifest_url === "string" && value.peer_manifest_url
+        ? { peer_manifest_url: value.peer_manifest_url }
+        : {}),
+      ...(typeof value.data_url === "string" && value.data_url ? { data_url: value.data_url } : {}),
+      ...(typeof value.gate_approved === "boolean" ? { gate_approved: value.gate_approved } : {}),
+      ...(typeof value.max_iterations === "number" && Number.isFinite(value.max_iterations)
+        ? { max_iterations: value.max_iterations }
+        : {}),
+    };
+  }
+  const ids = Object.keys(agents);
+  if (ids.length === 0) {
+    throw new Error("Invalid network definition: no valid agents found");
+  }
+  const validIds = new Set(ids);
+  for (const agent of Object.values(agents)) {
+    agent.downstream = (agent.downstream ?? []).filter((target) => validIds.has(target));
+  }
+  const front =
+    typeof raw.front_agent === "string" && validIds.has(raw.front_agent)
+      ? raw.front_agent
+      : ids[0];
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id : "network",
+    ...(typeof raw.name === "string" ? { name: raw.name } : {}),
+    ...(typeof raw.description === "string" ? { description: raw.description } : {}),
+    front_agent: front,
+    agents,
+  };
+}
+
 function resolveAgainstBase(url: string, base: string): string {
   if (/^https?:\/\//i.test(url)) return url;
   try {
@@ -152,7 +234,7 @@ export async function runAgentNetwork(
   if (!manifestRes.ok) {
     throw new Error(`Failed to load agent manifest from ${manifestUrl}`);
   }
-  const manifest = (await manifestRes.json()) as AgentManifest;
+  const manifest = normalizeManifest(await manifestRes.json());
   const networks = manifest.networks ?? [];
   const targetNetworkMeta =
     (networkId ? networks.find((n) => n.id === networkId) : networks[0]) ?? null;
@@ -166,11 +248,8 @@ export async function runAgentNetwork(
   if (!netRes.ok) {
     throw new Error(`Failed to load network file: ${targetNetworkMeta.network_file}`);
   }
-  const network = (await netRes.json()) as AgentNetwork;
-  const agents = network.agents ?? {};
-  if (!network.front_agent || Object.keys(agents).length === 0) {
-    throw new Error("Network definition has no agents or front_agent");
-  }
+  const network = normalizeNetwork(await netRes.json());
+  const agents = network.agents;
 
   const orderedIds = orderAgents(network);
   const outputs = new Map<string, string>();
