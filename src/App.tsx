@@ -5,10 +5,12 @@ import { SidebarControls } from "./components/SidebarControls";
 import { DagCanvas } from "./components/DagCanvas";
 import { BottomDock } from "./components/BottomDock";
 import { ByokModal } from "./components/ByokModal";
+import { PeerExplorerModal } from "./components/PeerExplorerModal";
 import { useDagWorkspace } from "./hooks/useDagWorkspace";
 
 export default function App() {
   const [showByok, setShowByok] = useState(false);
+  const [showPeerExplorer, setShowPeerExplorer] = useState(false);
   const ws = useDagWorkspace();
 
   return (
@@ -22,6 +24,7 @@ export default function App() {
           ws.downloadJson(`${ws.activeDag.id}.agentic-bundle.json`, ws.compiled)
         }
         onOpenByok={() => setShowByok(true)}
+        onOpenPeerExplorer={() => setShowPeerExplorer(true)}
         onRun={ws.handleRun}
         onCancelRun={ws.handleCancelRun}
       />
@@ -88,6 +91,14 @@ export default function App() {
           config={ws.byok}
           onSave={ws.updateByok}
           onClose={() => setShowByok(false)}
+        />
+      )}
+
+      {showPeerExplorer && (
+        <PeerExplorerModal
+          byok={ws.byok}
+          onImportNetwork={ws.handleImportNetwork}
+          onClose={() => setShowPeerExplorer(false)}
         />
       )}
     </div>

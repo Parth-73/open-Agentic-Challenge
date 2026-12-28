@@ -30,6 +30,7 @@ import {
   type LayoutDir,
 } from "../utils/workspaceStorage";
 import { canConnectDag } from "../utils/dagEdges";
+import { networkToDagSpec, type NetworkDagInput } from "../utils/networkToDag";
 
 const WATCH_INTERVAL_MS = 30_000;
 
@@ -317,57 +318,36 @@ export function useDagWorkspace() {
     setLogs([]);
   };
 
-  const handleImportBundle = (jsonText: string): boolean => {
-    try {
-      const net = parseNetworkJson(jsonText);
-      if (!net) return false;
+  const handleImportNetwork = useCallback(
+    (network: NetworkDagInput): boolean => {
+      try {
+        const dag = networkToDagSpec(network);
+        if (dag.nodes.length === 0) return false;
+        replaceDag({ ...dag, nodes: layoutDagNodes(dag.nodes, dag.edges, layoutDir) });
+        setDagKey(`imp_${Date.now()}`);
+        setSelectedNodeId(null);
+        setLogs([]);
+        setRunInput(dag.description);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [layoutDir, replaceDag]
+  );
 
-      const nodes: AgentDagNode[] = Object.entries(net.agents).map(([id, agent]) => {
-        const kind = agent.kind as AgentNodeKind;
-        return {
-          id,
-          type: kind,
-          position: { x: 0, y: 0 },
-          data: {
-            label: id.replace(/_/g, " "),
-            kind,
-            instructions: agent.instructions,
-            peerManifestUrl: agent.peer_manifest_url,
-            ...(agent.data_url ? { dataUrl: agent.data_url } : {}),
-            ...(agent.gate_approved !== undefined ? { gateApproved: agent.gate_approved } : {}),
-            ...(agent.max_iterations !== undefined ? { maxIterations: agent.max_iterations } : {}),
-            ...(agent.retries !== undefined ? { retries: agent.retries } : {}),
-            status: "idle",
-          },
-        };
-      });
-      const validIds = new Set(nodes.map((n) => n.id));
-      const edges = Object.entries(net.agents).flatMap(([source, agent]) =>
-        (agent.downstream ?? [])
-          .filter((target) => validIds.has(target) && target !== source)
-          .map((target, idx) => ({
-            id: `imp_${source}_${target}_${idx}`,
-            source,
-            target,
-          }))
-      );
-
-      replaceDag({
-        id: net.id || `imported_${Date.now()}`,
-        name: net.name || "Imported Network",
-        description: net.description || "Imported from Open Agentic Web JSON",
-        nodes: layoutDagNodes(nodes, edges, layoutDir),
-        edges,
-      });
-      setDagKey(`imp_${Date.now()}`);
-      setSelectedNodeId(null);
-      setLogs([]);
-      setRunInput(net.description || "");
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const handleImportBundle = useCallback(
+    (jsonText: string): boolean => {
+      try {
+        const net = parseNetworkJson(jsonText);
+        if (!net) return false;
+        return handleImportNetwork(net);
+      } catch {
+        return false;
+      }
+    },
+    [handleImportNetwork]
+  );
 
   const handleRun = useCallback(async () => {
     if (runAbortRef.current) return;
@@ -509,6 +489,7 @@ export function useDagWorkspace() {
     handleToggleLayoutDir,
     handleResetStatus,
     handleImportBundle,
+    handleImportNetwork,
     handleRun,
     handleCancelRun,
     downloadJson,

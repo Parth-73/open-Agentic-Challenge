@@ -1,4 +1,4 @@
-import { Download, KeyRound, Play, ExternalLink, Radio, Square } from "lucide-react";
+import { Download, KeyRound, Play, ExternalLink, Radio, Square, Globe } from "lucide-react";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { PROVIDER_DEFAULTS, type ByokConfig } from "../runtime/byok";
@@ -10,6 +10,7 @@ interface TopBarProps {
   onToggleWatch: () => void;
   onExportBundle: () => void;
   onOpenByok: () => void;
+  onOpenPeerExplorer: () => void;
   onRun: () => void;
   onCancelRun: () => void;
 }
@@ -21,6 +22,7 @@ export function TopBar({
   onToggleWatch,
   onExportBundle,
   onOpenByok,
+  onOpenPeerExplorer,
   onRun,
   onCancelRun,
 }: TopBarProps) {
@@ -53,6 +55,10 @@ export function TopBar({
         <Button variant="secondary" onClick={onExportBundle}>
           <Download className="w-3.5 h-3.5" />
           Export Bundle
+        </Button>
+        <Button variant="secondary" onClick={onOpenPeerExplorer} title="Discover and run peer agentic sites">
+          <Globe className="w-3.5 h-3.5 text-fuchsia-400" />
+          Discover Peers
         </Button>
         <Button variant="purple" onClick={onOpenByok}>
           <KeyRound className="w-3.5 h-3.5" />
