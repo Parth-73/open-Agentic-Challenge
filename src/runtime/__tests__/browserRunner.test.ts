@@ -761,3 +761,55 @@ describe("browserRunner streaming tokens", () => {
     expect(logs[0].output).toContain("[Iteration 2/2]\niter-2");
   });
 });
+
+describe("browserRunner per-node LLM tuning", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "custom-unknown-model",
+  };
+
+  it("forwards model, temperature, and max_tokens overrides and estimates cost with the override model", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "done" } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+    const dag = {
+      id: "t",
+      name: "T",
+      description: "T",
+      edges: [],
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "A",
+            kind: "causal_agent" as const,
+            instructions: "x",
+            status: "idle" as const,
+            modelOverride: "gpt-4o-mini",
+            temperature: 0.7,
+            maxTokens: 200,
+          },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, { fetchImpl });
+    expect(bodies[0]).toMatchObject({
+      model: "gpt-4o-mini",
+      temperature: 0.7,
+      max_tokens: 200,
+    });
+    expect(logs[0].costUsd).toBeCloseTo(0.00045, 10);
+  });
+});

@@ -310,11 +310,16 @@ export async function executeDagInBrowser(
     const basePrompt = result
       ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}`
       : combinedPrompt;
+    const overrideModel =
+      typeof node.data.modelOverride === "string" && node.data.modelOverride.trim()
+        ? node.data.modelOverride.trim()
+        : undefined;
+    const effectiveModel = overrideModel ?? byok.model;
     let tokensUsed = 0;
     let promptTokensUsed = 0;
     let completionTokensUsed = 0;
     const buildUsageFields = () => {
-      const costUsd = estimateUsageCost(byok.model, {
+      const costUsd = estimateUsageCost(effectiveModel, {
         promptTokens: promptTokensUsed,
         completionTokens: completionTokensUsed,
         totalTokens: tokensUsed,
@@ -353,7 +358,15 @@ export async function executeDagInBrowser(
           byok,
           node.data.instructions ?? node.data.label,
           prompt,
-          { signal: options.signal, timeoutMs, fetchImpl, onToken: buildTokenCallback() }
+          {
+            signal: options.signal,
+            timeoutMs,
+            fetchImpl,
+            onToken: buildTokenCallback(),
+            temperature: node.data.temperature,
+            maxTokens: node.data.maxTokens,
+            model: overrideModel,
+          }
         );
         tokensUsed += out.usage?.totalTokens ?? 0;
         promptTokensUsed += out.usage?.promptTokens ?? 0;
@@ -375,7 +388,15 @@ export async function executeDagInBrowser(
       byok,
       node.data.instructions ?? node.data.label,
       basePrompt,
-      { signal: options.signal, timeoutMs, fetchImpl, onToken: buildTokenCallback() }
+      {
+        signal: options.signal,
+        timeoutMs,
+        fetchImpl,
+        onToken: buildTokenCallback(),
+        temperature: node.data.temperature,
+        maxTokens: node.data.maxTokens,
+        model: overrideModel,
+      }
     );
     tokensUsed += llmOut.usage?.totalTokens ?? 0;
     promptTokensUsed += llmOut.usage?.promptTokens ?? 0;

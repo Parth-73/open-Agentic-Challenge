@@ -27,6 +27,9 @@ export interface AgentNetworkAgent {
   gate_approved?: boolean;
   max_iterations?: number;
   retries?: number;
+  temperature?: number;
+  max_tokens?: number;
+  model?: string;
 }
 
 export interface AgentNetwork {
@@ -138,6 +141,15 @@ export function normalizeNetwork(raw: unknown): AgentNetwork {
         : {}),
       ...(typeof value.retries === "number" && Number.isFinite(value.retries)
         ? { retries: Math.min(3, Math.max(0, Math.round(value.retries))) }
+        : {}),
+      ...(typeof value.temperature === "number" && Number.isFinite(value.temperature)
+        ? { temperature: Math.min(2, Math.max(0, value.temperature)) }
+        : {}),
+      ...(typeof value.max_tokens === "number" && Number.isFinite(value.max_tokens)
+        ? { max_tokens: Math.min(32768, Math.max(1, Math.round(value.max_tokens))) }
+        : {}),
+      ...(typeof value.model === "string" && value.model.trim()
+        ? { model: value.model.trim().slice(0, 120) }
         : {}),
     };
   }
@@ -423,14 +435,28 @@ export async function runAgentNetwork(
         ? `${promptText}\n\nFetched Live Payload:\n${fetchedPayload}`
         : promptText;
       const wantsStream = typeof options.onToken === "function";
+      const effectiveModel =
+        typeof agent.model === "string" && agent.model.trim()
+          ? agent.model.trim()
+          : config.model;
       const requestBody: Record<string, unknown> = {
-        model: config.model,
+        model: effectiveModel,
         messages: [
           { role: "system", content: agent.instructions },
           { role: "user", content: promptWithPayload },
         ],
-        temperature: 0.3,
+        temperature:
+          typeof agent.temperature === "number" && Number.isFinite(agent.temperature)
+            ? Math.min(2, Math.max(0, agent.temperature))
+            : 0.3,
       };
+      if (
+        typeof agent.max_tokens === "number" &&
+        Number.isFinite(agent.max_tokens) &&
+        agent.max_tokens > 0
+      ) {
+        requestBody.max_tokens = Math.min(32768, Math.max(1, Math.round(agent.max_tokens)));
+      }
       if (wantsStream) {
         requestBody.stream = true;
         requestBody.stream_options = { include_usage: true };
@@ -547,7 +573,11 @@ export async function runAgentNetwork(
       output += out.text;
     }
 
-    const agentCostUsd = estimateUsageCost(byokConfig?.model, {
+    const agentCostModel =
+      typeof agent.model === "string" && agent.model.trim()
+        ? agent.model.trim()
+        : byokConfig?.model;
+    const agentCostUsd = estimateUsageCost(agentCostModel, {
       promptTokens: agentPromptTokens || undefined,
       completionTokens: agentCompletionTokens || undefined,
       totalTokens: agentTokens || undefined,

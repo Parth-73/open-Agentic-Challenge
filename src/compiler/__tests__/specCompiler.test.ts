@@ -230,3 +230,62 @@ describe("specCompiler data_url metadata", () => {
     expect(parsed?.agents.fetch.data_url).toBe("https://api.example.com/prices.json");
   });
 });
+
+describe("specCompiler LLM tuning metadata", () => {
+  it("compiles clamped tuning metadata and round-trips via parseNetworkJson", async () => {
+    const { parseNetworkJson } = await import("../parseDag");
+    const dag = {
+      id: "tune",
+      name: "Tune",
+      description: "Tune",
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "A",
+            kind: "causal_agent" as const,
+            instructions: "x",
+            temperature: 0.75,
+            maxTokens: 512,
+            modelOverride: "  gpt-4o-mini  ",
+            status: "idle" as const,
+          },
+        },
+        {
+          id: "b",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "B",
+            kind: "causal_agent" as const,
+            instructions: "y",
+            temperature: 5,
+            maxTokens: 999999,
+            status: "idle" as const,
+          },
+        },
+      ],
+      edges: [],
+    };
+    const { network } = compileDagToAgenticSpec(dag);
+    expect(network.agents.a).toMatchObject({
+      temperature: 0.75,
+      max_tokens: 512,
+      model: "gpt-4o-mini",
+    });
+    expect(network.agents.b.temperature).toBe(2);
+    expect(network.agents.b.max_tokens).toBe(32768);
+    const parsed = parseNetworkJson(JSON.stringify(network));
+    expect(parsed?.agents.a).toMatchObject({
+      temperature: 0.75,
+      max_tokens: 512,
+      model: "gpt-4o-mini",
+    });
+
+    const validation = validateDagSpec(dag);
+    expect(validation.warnings.some((w) => w.includes("temperature is clamped"))).toBe(true);
+    expect(validation.warnings.some((w) => w.includes("maxTokens is clamped"))).toBe(true);
+  });
+});

@@ -458,3 +458,64 @@ describe("standalone runner streaming", () => {
     expect(out.textContent).toContain("est. cost: $0.000450");
   });
 });
+
+describe("standalone runner per-node tuning", () => {
+  it("sends per-agent model/temperature/max_tokens overrides and prices cost from the override model", async () => {
+    const { manifest, network } = compileDagToAgenticSpec({
+      id: "tune",
+      name: "Tune",
+      description: "Tune",
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "A",
+            kind: "causal_agent",
+            instructions: "step",
+            modelOverride: "gpt-4o-mini",
+            temperature: 0.6,
+            maxTokens: 300,
+            status: "idle",
+          },
+        },
+      ],
+      edges: [],
+    });
+    const html = buildStandaloneHtml(manifest, network);
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/)!;
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/)!;
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch[1] },
+      out,
+      run,
+      prompt: { value: "q" },
+      key: { value: "sk-test" },
+      "base-url": { value: "https://api.example.test/v1" },
+      model: { value: "unknown-global" },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    let seenBody: Record<string, unknown> | null = null;
+    const mockFetch = async (_input: string | URL | Request, init?: RequestInit) => {
+      seenBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "ok" } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    new Function("document", "fetch", runnerMatch[1])(doc, mockFetch);
+    await run.onclick!();
+    expect(seenBody).toMatchObject({
+      model: "gpt-4o-mini",
+      temperature: 0.6,
+      max_tokens: 300,
+    });
+    expect(out.textContent).toContain("est. cost: $0.000450");
+  });
+});

@@ -104,8 +104,13 @@ const RUNNER_SCRIPT = String.raw`
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt }
       ],
-      temperature: 0.3
+      temperature: typeof cfg.temperature === "number" && isFinite(cfg.temperature)
+        ? Math.min(2, Math.max(0, cfg.temperature))
+        : 0.3
     };
+    if (typeof cfg.maxTokens === "number" && isFinite(cfg.maxTokens) && cfg.maxTokens > 0) {
+      requestBody.max_tokens = Math.min(32768, Math.max(1, Math.round(cfg.maxTokens)));
+    }
     var wantsStream = typeof onDelta === "function";
     if (wantsStream) {
       requestBody.stream = true;
@@ -229,13 +234,20 @@ const RUNNER_SCRIPT = String.raw`
         runTokens = 0;
         runPromptTokens = 0;
         runCompletionTokens = 0;
+        var agentCfg = {
+          key: key,
+          baseUrl: baseUrl,
+          model: typeof agent.model === "string" && agent.model.trim() ? agent.model.trim() : model,
+          temperature: agent.temperature,
+          maxTokens: agent.max_tokens
+        };
         var produceOnce = async function (promptText) {
           var retries = Math.min(3, Math.max(0, Math.floor(Number(agent.retries) || 0)));
           var attempt = 0;
           for (;;) {
             try {
               if (!key) return "[Offline Demo] " + id + ": " + agent.instructions;
-              var llmResult = await callLLM(cfg, agent.instructions || id, promptText, function (delta, accumulated) {
+              var llmResult = await callLLM(agentCfg, agent.instructions || id, promptText, function (delta, accumulated) {
                 var preview = lines.concat(["[streaming " + id + "]\n" + accumulated]).join("\n\n");
                 out.textContent = preview;
               });
@@ -272,7 +284,7 @@ const RUNNER_SCRIPT = String.raw`
         if (livePayload) output = livePayload + "\n\n" + output;
         outputs[id] = output;
         totalTokens += runTokens;
-        var nodePrice = findPrice(cfg.model);
+        var nodePrice = findPrice(agentCfg.model);
         if (nodePrice && (runTokens > 0 || runPromptTokens > 0 || runCompletionTokens > 0)) {
           var nodeCost = nodePrice.input === 0 && nodePrice.output === 0
             ? 0

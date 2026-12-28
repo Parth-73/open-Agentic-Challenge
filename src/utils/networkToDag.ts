@@ -18,6 +18,9 @@ export interface NetworkDagInput {
       gate_approved?: boolean;
       max_iterations?: number;
       retries?: number;
+      temperature?: number;
+      max_tokens?: number;
+      model?: string;
     }
   >;
 }
@@ -53,6 +56,11 @@ export function networkToDagSpec(network: NetworkDagInput): AgentDagSpec {
         ...(typeof agent.gate_approved === "boolean" ? { gateApproved: agent.gate_approved } : {}),
         ...(typeof agent.max_iterations === "number" ? { maxIterations: agent.max_iterations } : {}),
         ...(typeof agent.retries === "number" ? { retries: agent.retries } : {}),
+        ...(typeof agent.temperature === "number" ? { temperature: agent.temperature } : {}),
+        ...(typeof agent.max_tokens === "number" ? { maxTokens: agent.max_tokens } : {}),
+        ...(typeof agent.model === "string" && agent.model.trim()
+          ? { modelOverride: agent.model.trim() }
+          : {}),
         status: "idle",
       },
     };

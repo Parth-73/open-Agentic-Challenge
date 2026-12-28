@@ -35,6 +35,12 @@ export interface CompiledNetworkJson {
       max_iterations?: number;
       /** Automatic retries on transient failures (clamped 0..3 at runtime). */
       retries?: number;
+      /** Sampling temperature override (clamped 0..2 at runtime). */
+      temperature?: number;
+      /** Max completion tokens override (clamped 1..32768 at runtime). */
+      max_tokens?: number;
+      /** Per-agent model override. */
+      model?: string;
     }
   >;
 }
@@ -154,6 +160,21 @@ export function validateDagSpec(dag: AgentDagSpec): SpecValidationResult {
     if (n.data.dataUrl?.trim() && !isSafeUrl(n.data.dataUrl.trim())) {
       errors.push(`Node "${n.data.label}" has an invalid dataUrl (must be http(s) or a root-relative path).`);
     }
+    if (
+      n.data.temperature !== undefined &&
+      (!Number.isFinite(n.data.temperature) || n.data.temperature < 0 || n.data.temperature > 2)
+    ) {
+      warnings.push(`Node "${n.data.label}" temperature is clamped to 0..2 at runtime.`);
+    }
+    if (
+      n.data.maxTokens !== undefined &&
+      (!Number.isFinite(n.data.maxTokens) ||
+        n.data.maxTokens < 1 ||
+        n.data.maxTokens > 32768 ||
+        !Number.isInteger(n.data.maxTokens))
+    ) {
+      warnings.push(`Node "${n.data.label}" maxTokens is clamped to an integer 1..32768 at runtime.`);
+    }
   }
 
   return { valid: errors.length === 0, errors, warnings };
@@ -193,6 +214,15 @@ export function compileDagToAgenticSpec(dag: AgentDagSpec): {
         : {}),
       ...(typeof node.data.retries === "number" && node.data.retries > 0
         ? { retries: Math.min(3, Math.max(0, Math.round(node.data.retries))) }
+        : {}),
+      ...(typeof node.data.temperature === "number" && Number.isFinite(node.data.temperature)
+        ? { temperature: Math.min(2, Math.max(0, node.data.temperature)) }
+        : {}),
+      ...(typeof node.data.maxTokens === "number" && Number.isFinite(node.data.maxTokens)
+        ? { max_tokens: Math.min(32768, Math.max(1, Math.round(node.data.maxTokens))) }
+        : {}),
+      ...(typeof node.data.modelOverride === "string" && node.data.modelOverride.trim()
+        ? { model: node.data.modelOverride.trim().slice(0, 120) }
         : {}),
     };
   }

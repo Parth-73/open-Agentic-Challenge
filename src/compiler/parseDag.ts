@@ -80,6 +80,18 @@ function sanitizeNode(raw: unknown): AgentDagNode | null {
         typeof data.retries === "number" && Number.isFinite(data.retries)
           ? Math.min(3, Math.max(0, Math.round(data.retries)))
           : undefined,
+      temperature:
+        typeof data.temperature === "number" && Number.isFinite(data.temperature)
+          ? Math.min(2, Math.max(0, data.temperature))
+          : undefined,
+      maxTokens:
+        typeof data.maxTokens === "number" && Number.isFinite(data.maxTokens)
+          ? Math.min(32768, Math.max(1, Math.round(data.maxTokens)))
+          : undefined,
+      modelOverride:
+        typeof data.modelOverride === "string" && data.modelOverride.trim()
+          ? data.modelOverride.trim().slice(0, 120)
+          : undefined,
       lastOutput: typeof data.lastOutput === "string" ? data.lastOutput : undefined,
     },
   };
@@ -184,6 +196,15 @@ export function parseNetworkJson(jsonText: string): CompiledNetworkJson | null {
         : {}),
       ...(typeof rawAgent.retries === "number" && Number.isFinite(rawAgent.retries)
         ? { retries: Math.min(3, Math.max(0, Math.round(rawAgent.retries))) }
+        : {}),
+      ...(typeof rawAgent.temperature === "number" && Number.isFinite(rawAgent.temperature)
+        ? { temperature: Math.min(2, Math.max(0, rawAgent.temperature)) }
+        : {}),
+      ...(typeof rawAgent.max_tokens === "number" && Number.isFinite(rawAgent.max_tokens)
+        ? { max_tokens: Math.min(32768, Math.max(1, Math.round(rawAgent.max_tokens))) }
+        : {}),
+      ...(typeof rawAgent.model === "string" && rawAgent.model.trim()
+        ? { model: rawAgent.model.trim().slice(0, 120) }
         : {}),
     };
   }

@@ -149,6 +149,73 @@ export function NodeInspectorPanel({
         </div>
       )}
 
+      <div className="space-y-2 rounded-sm border border-zinc-700 bg-[#121215] p-2.5">
+        <div className="text-[11px] font-semibold text-zinc-200">LLM Tuning (optional)</div>
+        <div>
+          <label className="block text-zinc-300 font-medium mb-1">
+            Model Override
+          </label>
+          <Input
+            value={node.data.modelOverride ?? ""}
+            onChange={(e) => updateData({ modelOverride: e.target.value || undefined })}
+            placeholder="Use global BYOK model"
+            className="font-mono text-[11px]"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-zinc-300 font-medium mb-1">Temperature</label>
+            <Input
+              type="number"
+              min={0}
+              max={2}
+              step={0.1}
+              value={node.data.temperature ?? ""}
+              placeholder="0.3"
+              onChange={(e) => {
+                if (e.target.value === "") {
+                  updateData({ temperature: undefined });
+                  return;
+                }
+                const parsed = Number.parseFloat(e.target.value);
+                updateData({
+                  temperature: Number.isFinite(parsed)
+                    ? Math.min(2, Math.max(0, parsed))
+                    : undefined,
+                });
+              }}
+            />
+          </div>
+          <div>
+            <label className="block text-zinc-300 font-medium mb-1">Max Tokens</label>
+            <Input
+              type="number"
+              min={1}
+              max={32768}
+              step={1}
+              value={node.data.maxTokens ?? ""}
+              placeholder="Provider default"
+              onChange={(e) => {
+                if (e.target.value === "") {
+                  updateData({ maxTokens: undefined });
+                  return;
+                }
+                const parsed = Number.parseInt(e.target.value, 10);
+                updateData({
+                  maxTokens: Number.isFinite(parsed)
+                    ? Math.min(32768, Math.max(1, parsed))
+                    : undefined,
+                });
+              }}
+            />
+          </div>
+        </div>
+        <p className="text-[10px] text-zinc-500">
+          Overrides the global model and request parameters for this node only; cost estimates
+          use the overridden model.
+        </p>
+      </div>
+
       <div>
         <label className="block text-zinc-300 font-medium mb-1">
           Retries on transient failure (0–3)

@@ -32,6 +32,9 @@ const COMPARED_FIELDS = [
   "gateApproved",
   "maxIterations",
   "retries",
+  "temperature",
+  "maxTokens",
+  "modelOverride",
 ] as const;
 
 function edgeKey(edge: { source: string; target: string }): string {

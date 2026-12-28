@@ -95,3 +95,20 @@ describe("networkToDagSpec", () => {
     expect(dag.nodes).toHaveLength(1);
   });
 });
+
+describe("networkToDag LLM tuning metadata", () => {
+  it("maps model, temperature, and max_tokens onto DAG node fields", async () => {
+    const { networkToDagSpec } = await import("../networkToDag");
+    const dag = networkToDagSpec({
+      id: "tune",
+      agents: {
+        a: { instructions: "x", model: " gpt-4o-mini ", temperature: 0.5, max_tokens: 400 },
+      },
+    });
+    expect(dag.nodes[0].data).toMatchObject({
+      modelOverride: "gpt-4o-mini",
+      temperature: 0.5,
+      maxTokens: 400,
+    });
+  });
+});

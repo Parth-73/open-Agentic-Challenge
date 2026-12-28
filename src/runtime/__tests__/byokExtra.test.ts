@@ -279,3 +279,43 @@ describe("byok SSE streaming", () => {
     expect(result.content).toBe("(empty response)");
   });
 });
+
+describe("byok per-call tuning overrides", () => {
+  it("sends model, temperature, and max_tokens overrides and clamps out-of-range values", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    await callByokChatWithUsage(BASE, "sys", "user", {
+      fetchImpl,
+      model: "  gpt-4o-mini  ",
+      temperature: 0.9,
+      maxTokens: 256.4,
+    });
+    await callByokChatWithUsage(BASE, "sys", "user", {
+      fetchImpl,
+      temperature: 9,
+      maxTokens: 999999,
+    });
+    await callByokChatWithUsage(BASE, "sys", "user", { fetchImpl, model: "   " });
+
+    expect(bodies[0]).toMatchObject({
+      model: "gpt-4o-mini",
+      temperature: 0.9,
+      max_tokens: 256,
+    });
+    expect(bodies[1]).toMatchObject({
+      model: "test-model",
+      temperature: 2,
+      max_tokens: 32768,
+    });
+    expect(bodies[2].model).toBe("test-model");
+    expect(bodies[2].max_tokens).toBeUndefined();
+    expect(bodies[2].temperature).toBe(0.3);
+  });
+});

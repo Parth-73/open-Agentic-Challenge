@@ -112,3 +112,48 @@ describe("parseDag retries", () => {
     expect(parsed!.nodes[2].data.retries).toBe(2);
   });
 });
+
+describe("parseDag LLM tuning fields", () => {
+  it("clamps temperature/maxTokens and trims/limits modelOverride", () => {
+    const parsed = sanitizeDagSpec({
+      id: "tune",
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "A",
+            kind: "causal_agent",
+            temperature: 5,
+            maxTokens: 99999,
+            modelOverride: "  gpt-4o-mini  ",
+            status: "idle",
+          },
+        },
+        {
+          id: "b",
+          type: "causal_agent",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "B",
+            kind: "causal_agent",
+            temperature: -1,
+            maxTokens: 0.2,
+            modelOverride: "   ",
+            status: "idle",
+          },
+        },
+      ],
+      edges: [],
+    });
+    expect(parsed!.nodes[0].data).toMatchObject({
+      temperature: 2,
+      maxTokens: 32768,
+      modelOverride: "gpt-4o-mini",
+    });
+    expect(parsed!.nodes[1].data.temperature).toBe(0);
+    expect(parsed!.nodes[1].data.maxTokens).toBe(1);
+    expect(parsed!.nodes[1].data.modelOverride).toBeUndefined();
+  });
+});

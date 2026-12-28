@@ -158,6 +158,12 @@ export interface ChatCallOptions {
   fetchImpl?: typeof fetch;
   /** When provided, requests an SSE stream and emits incremental content deltas. */
   onToken?: (delta: string) => void;
+  /** Sampling temperature (clamped 0..2). Defaults to 0.3. */
+  temperature?: number;
+  /** Max completion tokens to request (clamped 1..32768). Omitted when unset. */
+  maxTokens?: number;
+  /** Model override for this call; falls back to config.model. */
+  model?: string;
 }
 
 export interface ChatUsage {
@@ -213,14 +219,23 @@ export async function callByokChatWithUsage(
   }
 
   const wantsStream = typeof options.onToken === "function";
+  const overrideModel =
+    typeof options.model === "string" && options.model.trim() ? options.model.trim() : undefined;
+  const temperature =
+    typeof options.temperature === "number" && Number.isFinite(options.temperature)
+      ? Math.min(2, Math.max(0, options.temperature))
+      : 0.3;
   const requestBody: Record<string, unknown> = {
-    model: config.model,
+    model: overrideModel ?? config.model,
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
     ],
-    temperature: 0.3,
+    temperature,
   };
+  if (typeof options.maxTokens === "number" && Number.isFinite(options.maxTokens) && options.maxTokens > 0) {
+    requestBody.max_tokens = Math.min(32768, Math.max(1, Math.round(options.maxTokens)));
+  }
   if (wantsStream) {
     requestBody.stream = true;
     requestBody.stream_options = { include_usage: true };

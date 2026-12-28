@@ -612,3 +612,65 @@ describe("networkRuntime streaming", () => {
     expect(result.trace[0].output).toBe("plain");
   });
 });
+
+describe("networkRuntime per-agent LLM tuning", () => {
+  it("forwards model/temperature/max_tokens overrides and prices cost from the override model", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/agent-manifest.json")) {
+        return jsonResponse({ networks: [{ id: "n", network_file: "/n.json" }] });
+      }
+      if (url.endsWith("/n.json")) {
+        return jsonResponse({
+          id: "n",
+          front_agent: "a",
+          agents: {
+            a: {
+              instructions: "step",
+              model: "  gpt-4o-mini ",
+              temperature: 0.9,
+              max_tokens: 123.6,
+            },
+            b: { instructions: "defaults", temperature: 9, max_tokens: 999999 },
+          },
+        });
+      }
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse({
+        choices: [{ message: { content: "hello" } }],
+        usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+      });
+    }) as unknown as typeof fetch;
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      { provider: "openai", apiKey: "k", baseUrl: "https://api.example.test/v1", model: "unknown-global" },
+      null,
+      { fetchImpl }
+    );
+    expect(bodies[0]).toMatchObject({ model: "gpt-4o-mini", temperature: 0.9, max_tokens: 124 });
+    expect(bodies[1]).toMatchObject({ model: "unknown-global", temperature: 2, max_tokens: 32768 });
+    expect(result.trace[0].costUsd).toBeCloseTo(0.00045, 10);
+    expect(result.trace[1].costUsd).toBeUndefined();
+  });
+
+  it("normalizes and clamps tuning fields in network JSON", async () => {
+    const { normalizeNetwork } = await import("../networkRuntime");
+    const net = normalizeNetwork({
+      agents: {
+        a: {
+          instructions: "x",
+          model: "  gpt-4o-mini ",
+          temperature: 9,
+          max_tokens: 999999,
+        },
+        b: { instructions: "y", model: "   ", temperature: -2, max_tokens: 0 },
+      },
+    });
+    expect(net.agents.a).toMatchObject({ model: "gpt-4o-mini", temperature: 2, max_tokens: 32768 });
+    expect(net.agents.b.model).toBeUndefined();
+    expect(net.agents.b.temperature).toBe(0);
+    expect(net.agents.b.max_tokens).toBe(1);
+  });
+});

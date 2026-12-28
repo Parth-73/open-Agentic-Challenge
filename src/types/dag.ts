@@ -21,6 +21,12 @@ export interface AgentDagNodeData {
   maxIterations?: number;
   /** Automatic retries on transient failures (clamped 0..3). */
   retries?: number;
+  /** Sampling temperature override (clamped 0..2, defaults to 0.3). */
+  temperature?: number;
+  /** Max completion tokens override for the LLM call (clamped 1..32768). */
+  maxTokens?: number;
+  /** Per-node model identifier overriding the global BYOK model. */
+  modelOverride?: string;
   status: NodeRunStatus;
   lastOutput?: string;
 }

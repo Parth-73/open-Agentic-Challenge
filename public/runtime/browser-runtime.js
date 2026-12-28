@@ -235,7 +235,10 @@
         ...typeof value.data_url === "string" && value.data_url ? { data_url: value.data_url } : {},
         ...typeof value.gate_approved === "boolean" ? { gate_approved: value.gate_approved } : {},
         ...typeof value.max_iterations === "number" && Number.isFinite(value.max_iterations) ? { max_iterations: value.max_iterations } : {},
-        ...typeof value.retries === "number" && Number.isFinite(value.retries) ? { retries: Math.min(3, Math.max(0, Math.round(value.retries))) } : {}
+        ...typeof value.retries === "number" && Number.isFinite(value.retries) ? { retries: Math.min(3, Math.max(0, Math.round(value.retries))) } : {},
+        ...typeof value.temperature === "number" && Number.isFinite(value.temperature) ? { temperature: Math.min(2, Math.max(0, value.temperature)) } : {},
+        ...typeof value.max_tokens === "number" && Number.isFinite(value.max_tokens) ? { max_tokens: Math.min(32768, Math.max(1, Math.round(value.max_tokens))) } : {},
+        ...typeof value.model === "string" && value.model.trim() ? { model: value.model.trim().slice(0, 120) } : {}
       };
     }
     const ids = Object.keys(agents);
@@ -462,14 +465,18 @@ ${upstream}` : ""].filter(Boolean).join("\n\n");
 Fetched Live Payload:
 ${fetchedPayload}` : promptText;
         const wantsStream = typeof options.onToken === "function";
+        const effectiveModel = typeof agent.model === "string" && agent.model.trim() ? agent.model.trim() : config.model;
         const requestBody = {
-          model: config.model,
+          model: effectiveModel,
           messages: [
             { role: "system", content: agent.instructions },
             { role: "user", content: promptWithPayload }
           ],
-          temperature: 0.3
+          temperature: typeof agent.temperature === "number" && Number.isFinite(agent.temperature) ? Math.min(2, Math.max(0, agent.temperature)) : 0.3
         };
+        if (typeof agent.max_tokens === "number" && Number.isFinite(agent.max_tokens) && agent.max_tokens > 0) {
+          requestBody.max_tokens = Math.min(32768, Math.max(1, Math.round(agent.max_tokens)));
+        }
         if (wantsStream) {
           requestBody.stream = true;
           requestBody.stream_options = { include_usage: true };
@@ -568,7 +575,8 @@ ${out.text}`);
         agentCompletionTokens += out.completionTokens ?? 0;
         output += out.text;
       }
-      const agentCostUsd = estimateUsageCost(byokConfig?.model, {
+      const agentCostModel = typeof agent.model === "string" && agent.model.trim() ? agent.model.trim() : byokConfig?.model;
+      const agentCostUsd = estimateUsageCost(agentCostModel, {
         promptTokens: agentPromptTokens || void 0,
         completionTokens: agentCompletionTokens || void 0,
         totalTokens: agentTokens || void 0
