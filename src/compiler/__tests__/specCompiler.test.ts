@@ -64,3 +64,70 @@ describe("specCompiler", () => {
     expect(result.errors.some((e) => e.includes("peerManifestUrl"))).toBe(true);
   });
 });
+
+describe("specCompiler validation edge cases", () => {
+  const baseNode = (id: string, overrides: Record<string, unknown> = {}) => ({
+    id,
+    type: "causal_agent" as const,
+    position: { x: 0, y: 0 },
+    data: {
+      label: id,
+      kind: "causal_agent" as const,
+      instructions: "Do something",
+      status: "idle" as const,
+      ...overrides,
+    },
+  });
+
+  it("errors on duplicate node ids and missing edge references", () => {
+    const dag = {
+      id: "d",
+      name: "D",
+      description: "D",
+      nodes: [baseNode("a"), baseNode("a")],
+      edges: [{ id: "e1", source: "a", target: "ghost" }],
+    };
+    const result = validateDagSpec(dag);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.includes("Duplicate node id"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("missing node"))).toBe(true);
+  });
+
+  it("rejects unsafe peer and data URLs and warns on missing dataUrl", () => {
+    const dag = {
+      id: "d",
+      name: "D",
+      description: "D",
+      nodes: [
+        baseNode("peer", { kind: "peer_agentic_site", peerManifestUrl: "javascript:alert(1)" }),
+        baseNode("fetch", { kind: "data_fetch", dataUrl: "file:///etc/passwd" }),
+        baseNode("emptyFetch", { kind: "data_fetch" }),
+      ],
+      edges: [],
+    };
+    const result = validateDagSpec(dag);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.includes("invalid peerManifestUrl"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("invalid dataUrl"))).toBe(true);
+    expect(result.warnings.some((w) => w.includes("no dataUrl configured"))).toBe(true);
+  });
+
+  it("accepts root-relative and https URLs and warns on duplicate edges", () => {
+    const dag = {
+      id: "d",
+      name: "D",
+      description: "D",
+      nodes: [
+        baseNode("peer", { kind: "peer_agentic_site", peerManifestUrl: "/agent-manifest.json" }),
+        baseNode("fetch", { kind: "data_fetch", dataUrl: "https://api.example.com/data" }),
+      ],
+      edges: [
+        { id: "e1", source: "peer", target: "fetch" },
+        { id: "e2", source: "peer", target: "fetch" },
+      ],
+    };
+    const result = validateDagSpec(dag);
+    expect(result.valid).toBe(true);
+    expect(result.warnings.some((w) => w.includes("Duplicate edge"))).toBe(true);
+  });
+});

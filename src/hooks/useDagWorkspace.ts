@@ -23,6 +23,7 @@ import {
 import type { AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from "../types/dag";
 import { layoutDagNodes } from "../utils/layoutDag";
 import { buildStandaloneHtml } from "../utils/exportStandaloneHtml";
+import { makeUniqueId } from "../utils/ids";
 
 const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
 
@@ -214,7 +215,7 @@ export function useDagWorkspace() {
   };
 
   const handleAddPeerSite = (url: string) => {
-    const id = `peer_${Date.now().toString().slice(-4)}`;
+    const id = makeUniqueId("peer", activeDag.nodes.map((n) => n.id));
     const newNode: AgentDagNode = {
       id,
       type: "peer_agentic_site",
@@ -247,7 +248,7 @@ export function useDagWorkspace() {
       label = "New Agent Node",
       position?: { x: number; y: number }
     ) => {
-      const id = `${kind}_${Date.now().toString().slice(-4)}`;
+      const id = makeUniqueId(kind, activeDag.nodes.map((n) => n.id));
       const newNode: AgentDagNode = {
         id,
         type: kind,
@@ -268,11 +269,11 @@ export function useDagWorkspace() {
       }));
       setSelectedNodeId(id);
     },
-    [layoutDir, commitDag]
+    [layoutDir, commitDag, activeDag.nodes]
   );
 
   const handleDuplicateNode = (node: AgentDagNode) => {
-    const id = `${node.data.kind}_${Date.now().toString().slice(-4)}`;
+    const id = makeUniqueId(node.data.kind, activeDag.nodes.map((n) => n.id));
     const copy: AgentDagNode = {
       ...node,
       id,

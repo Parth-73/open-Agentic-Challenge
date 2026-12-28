@@ -50,11 +50,29 @@ export function validateDagSpec(dag: AgentDagSpec): SpecValidationResult {
     return { valid: false, errors, warnings };
   }
 
-  const nodeIds = new Set(dag.nodes.map((n) => n.id));
+  const nodeIds = new Set<string>();
+  for (const n of dag.nodes) {
+    if (nodeIds.has(n.id)) {
+      errors.push(`Duplicate node id "${n.id}". Node ids must be unique.`);
+    }
+    nodeIds.add(n.id);
+  }
+
+  const edgeIds = new Set<string>();
+  const edgePairs = new Set<string>();
   for (const edge of dag.edges) {
+    if (edgeIds.has(edge.id)) {
+      errors.push(`Duplicate edge id "${edge.id}". Edge ids must be unique.`);
+    }
+    edgeIds.add(edge.id);
     if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
       errors.push(`Edge "${edge.id}" references a missing node.`);
     }
+    const pair = `${edge.source}->${edge.target}`;
+    if (edgePairs.has(pair)) {
+      warnings.push(`Duplicate edge from "${edge.source}" to "${edge.target}".`);
+    }
+    edgePairs.add(pair);
   }
 
   // Cycle detection via DFS
@@ -80,12 +98,35 @@ export function validateDagSpec(dag: AgentDagSpec): SpecValidationResult {
     }
   }
 
+  const isSafeUrl = (value: string): boolean => {
+    if (value.startsWith("/")) return !value.startsWith("//");
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" || url.protocol === "http:";
+    } catch {
+      return false;
+    }
+  };
+
   for (const n of dag.nodes) {
     if (!n.data.instructions?.trim()) {
       warnings.push(`Node "${n.data.label}" has empty instructions.`);
     }
-    if (n.data.kind === "peer_agentic_site" && !n.data.peerManifestUrl?.trim()) {
-      errors.push(`Peer node "${n.data.label}" is missing a peerManifestUrl.`);
+    if (n.data.kind === "peer_agentic_site") {
+      const url = n.data.peerManifestUrl?.trim();
+      if (!url) {
+        errors.push(`Peer node "${n.data.label}" is missing a peerManifestUrl.`);
+      } else if (!isSafeUrl(url)) {
+        errors.push(
+          `Peer node "${n.data.label}" has an invalid peerManifestUrl (must be http(s) or a root-relative path).`
+        );
+      }
+    }
+    if (n.data.kind === "data_fetch" && !n.data.dataUrl?.trim()) {
+      warnings.push(`Data Fetch node "${n.data.label}" has no dataUrl configured.`);
+    }
+    if (n.data.dataUrl?.trim() && !isSafeUrl(n.data.dataUrl.trim())) {
+      errors.push(`Node "${n.data.label}" has an invalid dataUrl (must be http(s) or a root-relative path).`);
     }
   }
 
