@@ -2,6 +2,18 @@ import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
 
 export type ByokProvider = "demo" | "nvidia" | "otari" | "openrouter" | "openai" | "ollama";
 
+export class ByokRequestError extends Error {
+  status: number;
+  retryable: boolean;
+
+  constructor(status: number, message?: string) {
+    super(message ?? `LLM request failed (${status})`);
+    this.name = "ByokRequestError";
+    this.status = status;
+    this.retryable = status === 429 || status >= 500;
+  }
+}
+
 export interface ByokConfig {
   provider: ByokProvider;
   apiKey: string;
@@ -187,7 +199,7 @@ export async function callByokChat(
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 200)}`);
+    throw new ByokRequestError(res.status, `LLM request failed (${res.status}): ${text.slice(0, 200)}`);
   }
 
   const data = (await res.json()) as {

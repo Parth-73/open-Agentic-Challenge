@@ -19,6 +19,8 @@ export interface AgentDagNodeData {
   gateApproved?: boolean;
   /** Loop nodes repeat their step up to this many times (clamped 1..5). */
   maxIterations?: number;
+  /** Automatic retries on transient failures (clamped 0..3). */
+  retries?: number;
   status: NodeRunStatus;
   lastOutput?: string;
 }

@@ -95,3 +95,20 @@ describe("parseDag gate/loop fields", () => {
     expect(parsed!.nodes[2].data.maxIterations).toBeUndefined();
   });
 });
+
+describe("parseDag retries", () => {
+  it("clamps retries to 0..3 and preserves valid values", () => {
+    const parsed = sanitizeDagSpec({
+      id: "r",
+      nodes: [
+        { id: "a", type: "causal_agent", position: { x: 0, y: 0 }, data: { label: "A", kind: "causal_agent", retries: 99, status: "idle" } },
+        { id: "b", type: "causal_agent", position: { x: 0, y: 0 }, data: { label: "B", kind: "causal_agent", retries: -2, status: "idle" } },
+        { id: "c", type: "causal_agent", position: { x: 0, y: 0 }, data: { label: "C", kind: "causal_agent", retries: 2.4, status: "idle" } },
+      ],
+      edges: [],
+    });
+    expect(parsed!.nodes[0].data.retries).toBe(3);
+    expect(parsed!.nodes[1].data.retries).toBe(0);
+    expect(parsed!.nodes[2].data.retries).toBe(2);
+  });
+});

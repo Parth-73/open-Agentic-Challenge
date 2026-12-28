@@ -149,6 +149,30 @@ export function NodeInspectorPanel({
         </div>
       )}
 
+      <div>
+        <label className="block text-zinc-300 font-medium mb-1">
+          Retries on transient failure (0–3)
+        </label>
+        <Input
+          type="number"
+          min={0}
+          max={3}
+          value={node.data.retries ?? 0}
+          onChange={(e) => {
+            const parsed = Number.parseInt(e.target.value, 10);
+            updateData({
+              retries: Number.isFinite(parsed)
+                ? Math.min(3, Math.max(0, parsed))
+                : 0,
+            });
+          }}
+        />
+        <p className="text-[11px] text-zinc-400 mt-1">
+          Retries timeouts, network errors, HTTP 429, and 5xx responses with backoff. 4xx
+          auth/validation errors and approval gate blocks are never retried.
+        </p>
+      </div>
+
       {node.data.kind === "loop" && (
         <div>
           <label className="block text-zinc-300 font-medium mb-1">

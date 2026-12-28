@@ -378,3 +378,66 @@ describe("networkRuntime validation", () => {
     ).rejects.toThrow(/missing agents/);
   });
 });
+
+describe("networkRuntime retries", () => {
+  function mockFetchWithLlm(networkAgents: AgentNetwork["agents"], llm: typeof fetch) {
+    return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/agent-manifest.json")) {
+        return jsonResponse({
+          site_name: "Site",
+          networks: [{ id: "n", network_file: "/n.network.json" }],
+        });
+      }
+      if (url.endsWith("/n.network.json")) {
+        return jsonResponse({ id: "n", front_agent: "a", agents: networkAgents });
+      }
+      return llm(input, init);
+    }) as unknown as typeof fetch;
+  }
+
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "k",
+    baseUrl: "https://api.example.test/v1",
+    model: "m",
+  };
+
+  it("retries transient LLM failures when agent retries are configured", async () => {
+    let calls = 0;
+    const llm = (async () => {
+      calls += 1;
+      if (calls === 1) return jsonResponse({ error: "busy" }, 503);
+      return jsonResponse({ choices: [{ message: { content: "recovered" } }] });
+    }) as unknown as typeof fetch;
+    const fetchImpl = mockFetchWithLlm({ a: { instructions: "step", retries: 2 } }, llm);
+
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl, retryDelayMs: 0 }
+    );
+
+    expect(calls).toBe(2);
+    expect(result.trace[0].output).toBe("recovered");
+  });
+
+  it("does not retry 401 errors even when retries are configured", async () => {
+    let calls = 0;
+    const llm = (async () => {
+      calls += 1;
+      return jsonResponse({ error: "bad key" }, 401);
+    }) as unknown as typeof fetch;
+    const fetchImpl = mockFetchWithLlm({ a: { instructions: "step", retries: 3 } }, llm);
+
+    await expect(
+      runAgentNetwork("https://site.test/agent-manifest.json", "q", byok, null, {
+        fetchImpl,
+        retryDelayMs: 0,
+      })
+    ).rejects.toThrow(/BYOK LLM error \(401\)/);
+    expect(calls).toBe(1);
+  });
+});

@@ -33,6 +33,8 @@ export interface CompiledNetworkJson {
       gate_approved?: boolean;
       /** Loop nodes: bounded iterations (clamped to 1..5 at runtime). */
       max_iterations?: number;
+      /** Automatic retries on transient failures (clamped 0..3 at runtime). */
+      retries?: number;
     }
   >;
 }
@@ -143,6 +145,12 @@ export function validateDagSpec(dag: AgentDagSpec): SpecValidationResult {
     ) {
       warnings.push(`Loop node "${n.data.label}" maxIterations is clamped to 1..5 at runtime.`);
     }
+    if (
+      n.data.retries !== undefined &&
+      (n.data.retries < 0 || n.data.retries > 3 || !Number.isInteger(n.data.retries))
+    ) {
+      warnings.push(`Node "${n.data.label}" retries is clamped to an integer 0..3 at runtime.`);
+    }
     if (n.data.dataUrl?.trim() && !isSafeUrl(n.data.dataUrl.trim())) {
       errors.push(`Node "${n.data.label}" has an invalid dataUrl (must be http(s) or a root-relative path).`);
     }
@@ -182,6 +190,9 @@ export function compileDagToAgenticSpec(dag: AgentDagSpec): {
         : {}),
       ...(node.data.kind === "loop" && typeof node.data.maxIterations === "number"
         ? { max_iterations: Math.min(5, Math.max(1, Math.round(node.data.maxIterations))) }
+        : {}),
+      ...(typeof node.data.retries === "number" && node.data.retries > 0
+        ? { retries: Math.min(3, Math.max(0, Math.round(node.data.retries))) }
         : {}),
     };
   }

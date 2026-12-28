@@ -1,6 +1,10 @@
 import type { ByokConfig } from "./byok";
-import { resolveChatEndpoint } from "./byok";
-import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
+import { ByokRequestError, resolveChatEndpoint } from "./byok";
+import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  RequestTimeoutError,
+  fetchWithTimeout,
+} from "./fetchTimeout";
 
 /**
  * Standalone Open Agentic Web runtime.
@@ -20,6 +24,7 @@ export interface AgentNetworkAgent {
   data_url?: string;
   gate_approved?: boolean;
   max_iterations?: number;
+  retries?: number;
 }
 
 export interface AgentNetwork {
@@ -59,6 +64,7 @@ export interface RunNetworkOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;
+  retryDelayMs?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -119,6 +125,9 @@ export function normalizeNetwork(raw: unknown): AgentNetwork {
       ...(typeof value.gate_approved === "boolean" ? { gate_approved: value.gate_approved } : {}),
       ...(typeof value.max_iterations === "number" && Number.isFinite(value.max_iterations)
         ? { max_iterations: value.max_iterations }
+        : {}),
+      ...(typeof value.retries === "number" && Number.isFinite(value.retries)
+        ? { retries: Math.min(3, Math.max(0, Math.round(value.retries))) }
         : {}),
     };
   }
@@ -219,6 +228,22 @@ function buildUpstreamContext(network: AgentNetwork, agentId: string, outputs: M
   return parts.join("\n\n");
 }
 
+export function isRetryableNetworkError(err: unknown): boolean {
+  if (err instanceof ByokRequestError) return err.retryable;
+  if (err instanceof RequestTimeoutError) return true;
+  if (err instanceof DOMException && err.name === "AbortError") return false;
+  if (err instanceof Error) {
+    if (err.message.startsWith("Approval Gate")) return false;
+    if (err.message.startsWith("Invalid LLM base URL")) return false;
+    return true;
+  }
+  return false;
+}
+
+function delayMs(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
 export async function runAgentNetwork(
   manifestUrl: string,
   inputPrompt: string,
@@ -268,11 +293,42 @@ export async function runAgentNetwork(
       );
     }
 
+    const rawRetries = agent.retries ?? 0;
+    const maxRetries = Math.min(
+      3,
+      Math.max(0, Number.isFinite(rawRetries) ? Math.floor(rawRetries) : 0)
+    );
+    const retryDelay = options.retryDelayMs ?? 200;
+    const fetchWithRetry = async (url: string): Promise<Response> => {
+      let attempt = 0;
+      for (;;) {
+        attempt += 1;
+        try {
+          const res = await fetchWithTimeout(fetchImpl, url, {}, timeoutMs, options.signal);
+          if ((res.status === 429 || res.status >= 500) && attempt <= maxRetries && !options.signal?.aborted) {
+            await delayMs(retryDelay * attempt);
+            continue;
+          }
+          return res;
+        } catch (err) {
+          if (
+            attempt <= maxRetries &&
+            isRetryableNetworkError(err) &&
+            !options.signal?.aborted
+          ) {
+            await delayMs(retryDelay * attempt);
+            continue;
+          }
+          throw err;
+        }
+      }
+    };
+
     let prefix = "";
     if (agent.peer_manifest_url) {
       try {
         const peerUrl = resolveAgainstBase(agent.peer_manifest_url, base);
-        const peerRes = await fetchWithTimeout(fetchImpl, peerUrl, {}, timeoutMs, options.signal);
+        const peerRes = await fetchWithRetry(peerUrl);
         if (peerRes.ok) {
           const peerManifest = (await peerRes.json()) as AgentManifest;
           prefix += `[Peer: ${peerManifest.site_name ?? agent.peer_manifest_url}] ${(peerManifest.networks ?? []).length} network(s). `;
@@ -285,7 +341,7 @@ export async function runAgentNetwork(
     if (agent.kind === "data_fetch" && agent.data_url) {
       try {
         const dataUrl = resolveAgainstBase(agent.data_url, base);
-        const dataRes = await fetchWithTimeout(fetchImpl, dataUrl, {}, timeoutMs, options.signal);
+        const dataRes = await fetchWithRetry(dataUrl);
         if (dataRes.ok) {
           const rawText = await dataRes.text();
           prefix += `[Live Data from ${agent.data_url}]:\n${rawText.slice(0, 1500)}\n\n`;
@@ -341,12 +397,35 @@ export async function runAgentNetwork(
         options.signal
       );
       if (!llmRes.ok) {
-        throw new Error(`BYOK LLM error (${llmRes.status}) at agent "${agentId}"`);
+        throw new ByokRequestError(
+          llmRes.status,
+          `BYOK LLM error (${llmRes.status}) at agent "${agentId}"`
+        );
       }
       const llmJson = (await llmRes.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
       return llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+    };
+
+    const produceWithRetries = async (promptText: string): Promise<string> => {
+      let attempt = 0;
+      for (;;) {
+        attempt += 1;
+        try {
+          return await produceOnce(promptText);
+        } catch (err) {
+          if (
+            attempt > maxRetries ||
+            !isRetryableNetworkError(err) ||
+            options.signal?.aborted
+          ) {
+            throw err;
+          }
+          await delayMs(retryDelay * attempt);
+          if (options.signal?.aborted) throw err;
+        }
+      }
     };
 
     let output = prefix;
@@ -363,14 +442,14 @@ export async function runAgentNetwork(
           i === 1
             ? userContent
             : `${userContent}\n\nPrevious iteration output:\n${previous}\n\nRefine or continue the solution.`;
-        const out = await produceOnce(prompt);
+        const out = await produceWithRetries(prompt);
         if (i > 1 && out === previous) break;
         parts.push(`[Iteration ${i}/${maxIterations}]\n${out}`);
         previous = out;
       }
       output += parts.join("\n\n");
     } else {
-      output += await produceOnce(userContent);
+      output += await produceWithRetries(userContent);
     }
 
     outputs.set(agentId, output);

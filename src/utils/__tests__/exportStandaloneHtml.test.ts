@@ -243,3 +243,56 @@ describe("standalone runner data_fetch", () => {
     expect(out.textContent).toContain("[Offline Demo]");
   });
 });
+
+describe("standalone runner retries", () => {
+  it("retries transient 503 responses when retries are configured", async () => {
+    const { manifest, network } = compileDagToAgenticSpec({
+      id: "r",
+      name: "R",
+      description: "R",
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "A",
+            kind: "causal_agent",
+            instructions: "step",
+            retries: 1,
+            status: "idle",
+          },
+        },
+      ],
+      edges: [],
+    });
+    const html = buildStandaloneHtml(manifest, network);
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/)!;
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/)!;
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch[1] },
+      out,
+      run,
+      prompt: { value: "q" },
+      key: { value: "sk-test" },
+      "base-url": { value: "https://api.example.test/v1" },
+      model: { value: "m" },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    let calls = 0;
+    const mockFetch = async () => {
+      calls += 1;
+      if (calls === 1) return new Response("busy", { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "recovered" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    new Function("document", "fetch", runnerMatch[1])(doc, mockFetch);
+    await run.onclick!();
+    expect(calls).toBe(2);
+    expect(out.textContent).toContain("recovered");
+  });
+});

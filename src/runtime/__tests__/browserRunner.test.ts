@@ -334,3 +334,114 @@ describe("gate and loop node semantics", () => {
     expect(logs[0].output).not.toContain("[Iteration 2/5]");
   });
 });
+
+describe("retry policies", () => {
+  const openaiByok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "test-model",
+  };
+
+  function retryDag(retries: number | undefined) {
+    return {
+      id: "r",
+      name: "R",
+      description: "R",
+      nodes: [
+        {
+          id: "only",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Only",
+            kind: "causal_agent" as const,
+            instructions: "step",
+            ...(retries !== undefined ? { retries } : {}),
+            status: "idle" as const,
+          },
+        },
+      ],
+      edges: [],
+    };
+  }
+
+  it("retries transient 5xx failures and records attempts", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls < 3) return new Response("overloaded", { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(retryDag(2), "go", openaiByok, () => {}, {
+      fetchImpl,
+      retryDelayMs: 0,
+    });
+
+    expect(calls).toBe(3);
+    expect(logs[0].status).toBe("success");
+    expect(logs[0].attempts).toBe(3);
+    expect(logs[0].output).toBe("ok");
+  });
+
+  it("does not retry non-retryable 4xx failures", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("unauthorized", { status: 401 });
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(retryDag(3), "go", openaiByok, () => {}, {
+      fetchImpl,
+      retryDelayMs: 0,
+    });
+
+    expect(calls).toBe(1);
+    expect(logs[0].status).toBe("failed");
+    expect(logs[0].attempts).toBe(1);
+  });
+
+  it("gives up after exhausting configured retries", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("still down", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(retryDag(2), "go", openaiByok, () => {}, {
+      fetchImpl,
+      retryDelayMs: 0,
+    });
+
+    expect(calls).toBe(3);
+    expect(logs[0].status).toBe("failed");
+    expect(logs[0].attempts).toBe(3);
+  });
+
+  it("does not retry approval gate blocks", async () => {
+    let calls = 0;
+    const dag = retryDag(3);
+    dag.nodes[0] = {
+      ...dag.nodes[0],
+      type: "gate",
+      data: { ...dag.nodes[0].data, kind: "gate", gateApproved: false },
+    } as never;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, {
+      fetchImpl,
+      retryDelayMs: 0,
+    });
+
+    expect(calls).toBe(0);
+    expect(logs[0].status).toBe("failed");
+    expect(logs[0].attempts).toBe(1);
+  });
+});

@@ -1,6 +1,6 @@
 import type { AgentDagEdge, AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from "../types/dag";
-import { callByokChat, type ByokConfig } from "./byok";
-import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
+import { ByokRequestError, callByokChat, type ByokConfig } from "./byok";
+import { DEFAULT_FETCH_TIMEOUT_MS, RequestTimeoutError, fetchWithTimeout } from "./fetchTimeout";
 import { layoutDagNodes } from "../utils/layoutDag";
 
 export interface NodeRunLog {
@@ -9,6 +9,8 @@ export interface NodeRunLog {
   status: NodeRunStatus;
   durationMs: number;
   output: string;
+  /** Number of attempts made (1 + retries used). */
+  attempts?: number;
 }
 
 export interface ExecuteDagOptions {
@@ -18,6 +20,38 @@ export interface ExecuteDagOptions {
   timeoutMs?: number;
   /** Injectable fetch implementation for tests. */
   fetchImpl?: typeof fetch;
+  /** Base backoff delay between retries (multiplied by attempt number). */
+  retryDelayMs?: number;
+}
+
+export function isRetryableNodeError(err: unknown): boolean {
+  if (err instanceof ByokRequestError) return err.retryable;
+  if (err instanceof RequestTimeoutError) return true;
+  if (err instanceof DOMException && err.name === "AbortError") return false;
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError") return true;
+    const msg = err.message;
+    if (msg.startsWith("Approval Gate")) return false;
+    if (msg.startsWith("Invalid LLM base URL")) return false;
+    // Network/fetch failures are transient; validation-style errors are not.
+    return true;
+  }
+  return false;
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 const ALLOWED_NODE_KINDS: readonly AgentNodeKind[] = [
@@ -127,7 +161,12 @@ export async function executeDagInBrowser(
     onNodeStatus(node.id, "queued");
   }
 
-  const recordFailure = (nodeId: string, output: string, durationMs: number) => {
+  const recordFailure = (
+    nodeId: string,
+    output: string,
+    durationMs: number,
+    attempts?: number
+  ) => {
     onNodeStatus(nodeId, "failed", output);
     logByNode.set(nodeId, {
       nodeId,
@@ -135,6 +174,7 @@ export async function executeDagInBrowser(
       status: "failed",
       durationMs,
       output,
+      ...(attempts !== undefined ? { attempts } : {}),
     });
   };
 
@@ -302,9 +342,37 @@ export async function executeDagInBrowser(
 
           const start = performance.now();
           onNodeStatus(id, "running");
-          try {
-            const result = await runNode(node);
-            const durationMs = Math.round(performance.now() - start);
+
+          const rawRetries = node.data.retries ?? 0;
+          const maxRetries = Math.min(
+            3,
+            Math.max(0, Number.isFinite(rawRetries) ? Math.floor(rawRetries) : 0)
+          );
+          const maxAttempts = 1 + maxRetries;
+          let attempts = 0;
+          let success = false;
+          let result = "";
+          let lastError: unknown = null;
+
+          while (attempts < maxAttempts) {
+            attempts += 1;
+            try {
+              result = await runNode(node);
+              success = true;
+              break;
+            } catch (err) {
+              lastError = err;
+              if (attempts >= maxAttempts || !isRetryableNodeError(err) || options.signal?.aborted) {
+                break;
+              }
+              const waitMs = (options.retryDelayMs ?? 250) * attempts;
+              if (waitMs > 0) await waitWithAbort(waitMs, options.signal);
+              if (options.signal?.aborted) break;
+            }
+          }
+
+          const durationMs = Math.round(performance.now() - start);
+          if (success) {
             outputs.set(id, result);
             completed.add(id);
             onNodeStatus(id, "success", result);
@@ -314,12 +382,12 @@ export async function executeDagInBrowser(
               status: "success",
               durationMs,
               output: result,
+              attempts,
             });
-          } catch (err) {
-            const durationMs = Math.round(performance.now() - start);
-            const msg = err instanceof Error ? err.message : String(err);
+          } else {
+            const msg = lastError instanceof Error ? lastError.message : String(lastError);
             failed.add(id);
-            recordFailure(id, msg, durationMs);
+            recordFailure(id, msg, durationMs, attempts);
             failDownstream(id);
           }
         })

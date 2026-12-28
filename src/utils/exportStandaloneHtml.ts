@@ -116,9 +116,22 @@ const RUNNER_SCRIPT = String.raw`
           }
         });
         var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "") + (livePayload ? "\n\nFetched Live Payload:\n" + livePayload : "");
-        var produceOnce = function (promptText) {
-          if (!key) return Promise.resolve("[Offline Demo] " + id + ": " + agent.instructions);
-          return callLLM(cfg, agent.instructions || id, promptText);
+        var produceOnce = async function (promptText) {
+          var retries = Math.min(3, Math.max(0, Math.floor(Number(agent.retries) || 0)));
+          var attempt = 0;
+          for (;;) {
+            try {
+              if (!key) return "[Offline Demo] " + id + ": " + agent.instructions;
+              return await callLLM(cfg, agent.instructions || id, promptText);
+            } catch (llmErr) {
+              attempt += 1;
+              var statusMatch = llmErr && llmErr.message ? llmErr.message.match(/failed \((\d+)\)/) : null;
+              var status = statusMatch ? Number(statusMatch[1]) : 0;
+              var retryable = !statusMatch || status === 429 || status >= 500;
+              if (!retryable || attempt > retries) throw llmErr;
+              await new Promise(function (resolve) { setTimeout(resolve, 50 * attempt); });
+            }
+          }
         };
         var output;
         if (agent.kind === "loop") {

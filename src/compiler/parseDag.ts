@@ -76,6 +76,10 @@ function sanitizeNode(raw: unknown): AgentDagNode | null {
         typeof data.maxIterations === "number" && Number.isFinite(data.maxIterations)
           ? Math.min(5, Math.max(1, Math.round(data.maxIterations)))
           : undefined,
+      retries:
+        typeof data.retries === "number" && Number.isFinite(data.retries)
+          ? Math.min(3, Math.max(0, Math.round(data.retries)))
+          : undefined,
       lastOutput: typeof data.lastOutput === "string" ? data.lastOutput : undefined,
     },
   };
@@ -177,6 +181,9 @@ export function parseNetworkJson(jsonText: string): CompiledNetworkJson | null {
         : {}),
       ...(typeof rawAgent.max_iterations === "number" && Number.isFinite(rawAgent.max_iterations)
         ? { max_iterations: Math.min(5, Math.max(1, Math.round(rawAgent.max_iterations))) }
+        : {}),
+      ...(typeof rawAgent.retries === "number" && Number.isFinite(rawAgent.retries)
+        ? { retries: Math.min(3, Math.max(0, Math.round(rawAgent.retries))) }
         : {}),
     };
   }
