@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DAG_TEMPLATES } from "./data/templates";
 import { TopBar } from "./components/TopBar";
 import { SidebarControls } from "./components/SidebarControls";
@@ -11,14 +11,26 @@ import { useDagWorkspace } from "./hooks/useDagWorkspace";
 export default function App() {
   const [showByok, setShowByok] = useState(false);
   const [showPeerExplorer, setShowPeerExplorer] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const ws = useDagWorkspace();
 
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSidebarOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen]);
+
   return (
-    <div className="h-screen flex flex-col bg-[#121215] text-zinc-100">
+    <div className="h-dvh min-h-0 flex flex-col overflow-hidden bg-[#121215] text-zinc-100">
       <TopBar
         byok={ws.byok}
         isRunning={ws.isRunning}
         watchMode={ws.watchMode}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((open) => !open)}
         onToggleWatch={ws.toggleWatchMode}
         onExportBundle={() =>
           ws.downloadJson(`${ws.activeDag.id}.agentic-bundle.json`, ws.compiled)
@@ -31,18 +43,38 @@ export default function App() {
         onCancelRun={ws.handleCancelRun}
       />
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+      <div className="relative flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12">
+        {sidebarOpen && (
+          <button
+            type="button"
+            aria-label="Close workflow sidebar"
+            className="fixed inset-0 z-30 bg-black/60 lg:hidden cursor-default"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
+
         <SidebarControls
           templates={DAG_TEMPLATES}
           activeDagId={ws.activeDag.id}
           isGenerating={ws.isGenerating}
-          onSelectTemplate={ws.handleSelectTemplate}
-          onGenerateDag={ws.handleGenerateDag}
-          onAddPeerSite={ws.handleAddPeerSite}
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          onSelectTemplate={(tpl) => {
+            ws.handleSelectTemplate(tpl);
+            setSidebarOpen(false);
+          }}
+          onGenerateDag={(prompt) => {
+            void ws.handleGenerateDag(prompt);
+            setSidebarOpen(false);
+          }}
+          onAddPeerSite={(url) => {
+            ws.handleAddPeerSite(url);
+            setSidebarOpen(false);
+          }}
           onImportBundle={ws.handleImportBundle}
         />
 
-        <section className="lg:col-span-9 flex flex-col min-h-0">
+        <section className="flex-1 min-w-0 min-h-0 flex flex-col lg:col-span-9">
           <DagCanvas
             dagKey={ws.dagKey}
             flowNodes={ws.flowNodes}

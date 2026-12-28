@@ -61,48 +61,68 @@ export function BottomDock({
   onSelectNode,
 }: BottomDockProps) {
   const [heightPx, setHeightPx] = useState(224);
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== "undefined" && window.innerHeight < 600
+  );
   const dragStartY = useRef<number | null>(null);
   const dragStartH = useRef<number>(224);
 
-  const handleResizeStart = (e: React.MouseEvent) => {
+  const handleResizeStart = (e: React.PointerEvent) => {
+    e.preventDefault();
     dragStartY.current = e.clientY;
     dragStartH.current = heightPx;
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       if (dragStartY.current === null) return;
       const delta = dragStartY.current - ev.clientY;
-      setHeightPx(Math.max(140, Math.min(480, dragStartH.current + delta)));
+      const maxHeight =
+        typeof window !== "undefined"
+          ? Math.max(180, Math.min(480, Math.round(window.innerHeight * 0.6)))
+          : 480;
+      setHeightPx(Math.max(120, Math.min(maxHeight, dragStartH.current + delta)));
     };
     const onUp = () => {
       dragStartY.current = null;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
 
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const selectTab = (tab: typeof activeTab) => {
+    onTabChange(tab);
+    setCollapsed(false);
   };
 
   return (
     <div
-      style={{ height: `${heightPx}px` }}
-      className="border-t-2 border-zinc-700 bg-[#18181b] flex flex-col shrink-0"
+      style={collapsed ? undefined : { height: `min(${heightPx}px, 45dvh)` }}
+      className="border-t-2 border-zinc-700 bg-[#18181b] flex flex-col shrink-0 min-h-0"
     >
-      {/* Draggable resize handle */}
-      <div
-        onMouseDown={handleResizeStart}
-        className="h-2 bg-[#121215] hover:bg-purple-600/50 cursor-row-resize flex items-center justify-center border-b border-zinc-800 transition-colors"
-        title="Drag to resize panel"
-      >
-        <GripHorizontal className="w-4 h-3 text-zinc-500" />
-      </div>
+      {/* Draggable resize handle (pointer events support touch and mouse) */}
+      {!collapsed && (
+        <div
+          onPointerDown={handleResizeStart}
+          className="h-3 sm:h-2 bg-[#121215] hover:bg-purple-600/50 cursor-row-resize flex items-center justify-center border-b border-zinc-800 transition-colors touch-none select-none"
+          title="Drag to resize panel"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize bottom panel"
+        >
+          <GripHorizontal className="w-4 h-3 text-zinc-500" />
+        </div>
+      )}
 
-      <div className="px-4 py-1.5 border-b border-zinc-700 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-5 text-xs">
+      <div className="px-2.5 sm:px-4 py-1.5 border-b border-zinc-700 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 sm:gap-5 text-[11px] sm:text-xs overflow-x-auto min-w-0 flex-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
-            onClick={() => onTabChange("runs")}
-            className={`font-semibold cursor-pointer transition-colors ${
+            onClick={() => selectTab("runs")}
+            className={`shrink-0 whitespace-nowrap font-semibold cursor-pointer transition-colors ${
               activeTab === "runs" ? "text-lime-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
@@ -110,8 +130,8 @@ export function BottomDock({
           </button>
           <button
             type="button"
-            onClick={() => onTabChange("grid")}
-            className={`font-semibold cursor-pointer transition-colors ${
+            onClick={() => selectTab("grid")}
+            className={`shrink-0 whitespace-nowrap font-semibold cursor-pointer transition-colors ${
               activeTab === "grid" ? "text-fuchsia-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
@@ -119,8 +139,8 @@ export function BottomDock({
           </button>
           <button
             type="button"
-            onClick={() => onTabChange("spec")}
-            className={`font-semibold cursor-pointer transition-colors ${
+            onClick={() => selectTab("spec")}
+            className={`shrink-0 whitespace-nowrap font-semibold cursor-pointer transition-colors ${
               activeTab === "spec" ? "text-purple-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
@@ -128,8 +148,8 @@ export function BottomDock({
           </button>
           <button
             type="button"
-            onClick={() => onTabChange("diagnostics")}
-            className={`font-semibold cursor-pointer transition-colors ${
+            onClick={() => selectTab("diagnostics")}
+            className={`shrink-0 whitespace-nowrap font-semibold cursor-pointer transition-colors ${
               activeTab === "diagnostics"
                 ? "text-amber-300"
                 : diagnostics.errors + diagnostics.warnings > 0
@@ -147,25 +167,29 @@ export function BottomDock({
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => setHeightPx((h) => (h > 260 ? 224 : 360))}
-          title={heightPx > 260 ? "Collapse panel" : "Expand panel"}
+          className="shrink-0 px-2"
+          onClick={() => setCollapsed((value) => !value)}
+          title={collapsed ? "Expand panel" : "Collapse panel"}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "Expand bottom panel" : "Collapse bottom panel"}
         >
-          {heightPx > 260 ? (
-            <ChevronDown className="w-3.5 h-3.5" />
-          ) : (
+          {collapsed ? (
             <ChevronUp className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5" />
           )}
         </Button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 text-xs">
+      {!collapsed && (
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3.5 text-xs">
         {activeTab === "runs" ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-mono text-zinc-500">
                 Export the latest run for audits or bug reports
               </span>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   variant="secondary"
                   size="sm"
@@ -238,7 +262,7 @@ export function BottomDock({
                   </span>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   variant="secondary"
                   size="sm"
@@ -265,7 +289,7 @@ export function BottomDock({
                 </Button>
               </div>
             </div>
-            <pre className="font-mono text-[11px] text-zinc-300 whitespace-pre-wrap">
+            <pre className="font-mono text-[11px] text-zinc-300 whitespace-pre-wrap break-words overflow-x-auto">
               {JSON.stringify(compiled, null, 2)}
             </pre>
           </div>
@@ -380,6 +404,7 @@ export function BottomDock({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

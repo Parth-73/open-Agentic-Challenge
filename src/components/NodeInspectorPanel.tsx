@@ -39,7 +39,7 @@ export function NodeInspectorPanel({
   };
 
   return (
-    <div className="w-72 border-l-2 border-zinc-700 bg-[#18181b] p-4 flex flex-col gap-3 overflow-y-auto text-xs">
+    <div className="absolute inset-y-0 right-0 z-20 w-[min(20rem,calc(100vw-1rem))] max-w-full border-l-2 border-zinc-700 bg-[#18181b] p-3 sm:p-4 flex flex-col gap-3 overflow-y-auto text-xs shadow-[-8px_0_16px_rgba(0,0,0,0.35)] md:static md:z-auto md:w-72 md:shrink-0 md:shadow-none">
       <div className="flex items-center justify-between">
         <h3 className="font-bold text-zinc-100">Edit Node</h3>
         <Button variant="ghost" size="sm" onClick={onClose}>

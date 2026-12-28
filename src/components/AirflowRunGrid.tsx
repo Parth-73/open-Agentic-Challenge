@@ -67,7 +67,7 @@ export function AirflowRunGrid({
     : 0;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
       <div className="lg:col-span-12 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
         <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
           {analytics.runCount} run{analytics.runCount === 1 ? "" : "s"}
@@ -210,14 +210,14 @@ export function AirflowRunGrid({
         </p>
       ) : (
         <>
-      <div className="lg:col-span-5 overflow-x-auto">
+      <div className="lg:col-span-5 min-w-0 overflow-x-auto">
         <div className="text-[11px] text-slate-400 mb-2">
           Recent Runs (click a column to inspect)
         </div>
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 min-w-max">
           {nodes.map((node) => (
             <div key={node.id} className="flex items-center gap-2 text-[11px]">
-              <span className="w-36 truncate font-mono text-slate-300" title={node.data.label}>
+              <span className="w-24 sm:w-36 truncate font-mono text-slate-300" title={node.data.label}>
                 {node.data.label}
               </span>
               <div className="flex items-center gap-1">
@@ -252,12 +252,12 @@ export function AirflowRunGrid({
         </div>
       </div>
 
-      <div className="lg:col-span-7 space-y-2">
+      <div className="lg:col-span-7 min-w-0 space-y-2">
         {activeRun && (
           <>
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between text-[11px] font-mono text-slate-400">
               <span>Run: {activeRun.timestamp}</span>
-              <span>
+              <span className="break-words">
                 Total: {activeRun.totalMs}ms
                 {activeRunTokens > 0 ? ` · ${activeRunTokens} tokens` : ""}
                 {activeRunHasCost ? ` · est. ${formatUsd(activeRunCost)}` : ""}
@@ -265,13 +265,13 @@ export function AirflowRunGrid({
             </div>
             {dagRuns.length > 1 && (
               <div className="rounded border border-slate-800 bg-slate-950/60 p-2 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                   <span>Diff vs baseline</span>
                   <select
                     aria-label="Comparison baseline run"
                     value={baselineOverride ?? baselineRun?.runId ?? "none"}
                     onChange={(e) => setBaselineOverride(e.target.value)}
-                    className="bg-slate-900 border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] font-mono text-slate-200"
+                    className="max-w-full bg-slate-900 border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] font-mono text-slate-200"
                   >
                     <option value="none">None</option>
                     {dagRuns
@@ -379,12 +379,12 @@ export function AirflowRunGrid({
                   key={log.nodeId}
                   className="rounded border border-slate-800 bg-slate-950/70 p-2 text-[11px]"
                 >
-                  <div className="flex items-center justify-between font-mono">
-                    <span className="text-slate-200 font-semibold truncate">{log.label}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-1 font-mono">
+                    <span className="min-w-0 text-slate-200 font-semibold truncate">{log.label}</span>
                     <span
-                      className={
+                      className={`${
                         log.status === "success" ? "text-emerald-400" : "text-rose-400"
-                      }
+                      }`}
                     >
                       {log.durationMs}ms
                       {log.tokens !== undefined ? ` · ${log.tokens} tok` : ""}

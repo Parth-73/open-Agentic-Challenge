@@ -13,7 +13,7 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
 
   if (logs.length === 0) {
     return (
-      <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
+      <div className="h-full min-h-[96px] flex items-center justify-center text-center px-3 text-zinc-500 text-xs">
         {isRunning
           ? "Executing agents in your browser..."
           : "Run the workflow to inspect stage-by-stage causal outputs and final recommendations."}
@@ -35,11 +35,11 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between text-[11px] font-mono text-zinc-400">
         <span>
           {succeeded}/{logs.length} stages succeeded
         </span>
-        <span>
+        <span className="break-words">
           Total runtime: {totalMs}ms
           {totalTokens > 0 ? ` · ${totalTokens} tokens` : ""}
           {hasCostEstimate ? ` · est. ${formatUsd(totalCost)}` : ""}
@@ -53,7 +53,7 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
             className="rounded-sm border-2 border-zinc-700 bg-[#121215] p-3 flex flex-col gap-1.5 shadow-[2px_2px_0px_#09090b]"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-purple-400 truncate">
+              <span className="min-w-0 text-[11px] font-semibold text-purple-400 truncate">
                 Stage {index + 1} · {log.label}
               </span>
               <div className="flex items-center gap-1.5 shrink-0">

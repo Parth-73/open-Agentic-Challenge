@@ -112,19 +112,19 @@ function DagCanvasInner({
   );
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      <div className="px-4 py-2 border-b-2 border-zinc-700 bg-[#18181b] flex items-center gap-3">
+    <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+      <div className="px-3 sm:px-4 py-2 border-b-2 border-zinc-700 bg-[#18181b] flex items-center gap-2 sm:gap-3">
         <span className="text-[11px] font-semibold text-lime-400 shrink-0">Run Input</span>
         <Input
           value={runInput}
           onChange={(e) => onRunInputChange(e.target.value)}
           placeholder="Enter event, tickers, or resource requirements for this run..."
-          className="h-7 text-xs bg-[#121215]"
+          className="h-7 text-xs bg-[#121215] min-w-0 flex-1"
         />
       </div>
 
-      <div className="flex-1 min-h-[240px] flex min-w-0 bg-[#121215]">
-        <div className="flex-1 min-w-0" onDragOver={handleDragOver} onDrop={handleDrop}>
+      <div className="relative flex-1 min-h-[clamp(96px,24dvh,240px)] flex min-w-0 bg-[#121215]">
+        <div className="flex-1 min-w-0 min-h-0" onDragOver={handleDragOver} onDrop={handleDrop}>
           <ReactFlow
             key={dagKey}
             nodes={flowNodes}
@@ -162,36 +162,58 @@ function DagCanvasInner({
                 maskColor="rgba(18, 18, 21, 0.8)"
               />
             )}
-            <Panel position="top-right" className="flex flex-wrap gap-1.5">
+            <Panel
+              position="top-right"
+              className="!m-2 sm:!m-3 flex max-w-[calc(100%-1rem)] sm:max-w-[calc(100%-1.5rem)] flex-wrap justify-end gap-1 sm:gap-1.5"
+            >
               <Button
                 variant="secondary"
                 size="sm"
+                className="px-2 sm:px-2.5"
                 disabled={!canUndo}
                 onClick={onUndo}
                 title="Undo (Ctrl+Z)"
+                aria-label="Undo"
               >
                 <Undo2 className="w-3.5 h-3.5" />
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
+                className="px-2 sm:px-2.5"
                 disabled={!canRedo}
                 onClick={onRedo}
                 title="Redo (Ctrl+Shift+Z)"
+                aria-label="Redo"
               >
                 <Redo2 className="w-3.5 h-3.5" />
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => onAddNode()}>
-                <Plus className="w-3.5 h-3.5 text-lime-400" />
-                Add Node
-              </Button>
-              <Button variant="secondary" size="sm" onClick={onAutoLayout}>
-                <LayoutGrid className="w-3.5 h-3.5 text-purple-400" />
-                Auto-Layout
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
+                className="px-2 sm:px-2.5"
+                onClick={() => onAddNode()}
+                title="Add Node"
+                aria-label="Add Node"
+              >
+                <Plus className="w-3.5 h-3.5 text-lime-400" />
+                <span className="hidden sm:inline">Add Node</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="px-2 sm:px-2.5"
+                onClick={onAutoLayout}
+                title="Auto-Layout"
+                aria-label="Auto-Layout"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-purple-400" />
+                <span className="hidden md:inline">Auto-Layout</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="px-2 sm:px-2.5"
                 onClick={onToggleLayoutDir}
                 title="Switch Horizontal / Vertical layout"
               >
@@ -201,16 +223,20 @@ function DagCanvasInner({
               <Button
                 variant="secondary"
                 size="sm"
+                className="px-2 sm:px-2.5"
                 onClick={onResetStatus}
                 title="Reset node run statuses"
+                aria-label="Reset node run statuses"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-zinc-300" />
               </Button>
               <Button
                 variant={showMiniMap ? "purple" : "secondary"}
                 size="sm"
+                className="px-2 sm:px-2.5"
                 onClick={() => setShowMiniMap((v) => !v)}
                 title="Toggle MiniMap"
+                aria-label="Toggle MiniMap"
               >
                 <MapIcon className="w-3.5 h-3.5" />
               </Button>
@@ -218,14 +244,14 @@ function DagCanvasInner({
             {selectedEdge && (
               <Panel
                 position="bottom-center"
-                className="flex items-center gap-2 rounded-sm border-2 border-fuchsia-500 bg-[#1A1A1E] px-3 py-1.5 shadow-[3px_3px_0px_#09090b]"
+                className="flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-2 rounded-sm border-2 border-fuchsia-500 bg-[#1A1A1E] px-2.5 sm:px-3 py-1.5 shadow-[3px_3px_0px_#09090b]"
               >
                 <span className="text-[11px] font-semibold text-fuchsia-300">Edge Label</span>
                 <Input
                   value={selectedEdge.label ?? ""}
                   onChange={(e) => onUpdateEdgeLabel(selectedEdge.id, e.target.value)}
                   placeholder="e.g. 1st-order"
-                  className="h-7 w-40 text-xs"
+                  className="h-7 w-28 sm:w-40 text-xs"
                 />
                 <Button
                   variant="destructive"

@@ -328,17 +328,27 @@ export function buildStandaloneHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeName} — Open Agentic Site</title>
   <style>
+    * { box-sizing: border-box; }
+    html, body { max-width: 100%; overflow-x: hidden; }
     body { font-family: system-ui, sans-serif; background: #121215; color: #f4f4f5; margin: 0; padding: 24px; }
     .wrap { max-width: 780px; margin: 0 auto; background: #18181b; border: 2px solid #3f3f46; padding: 20px; }
-    h1 { margin: 0 0 6px; font-size: 20px; }
-    p { color: #a1a1aa; font-size: 13px; }
+    h1 { margin: 0 0 6px; font-size: 20px; overflow-wrap: anywhere; }
+    p { color: #a1a1aa; font-size: 13px; overflow-wrap: anywhere; }
     label { display: block; font-size: 12px; color: #a1a1aa; margin-top: 8px; }
-    textarea, input { width: 100%; box-sizing: border-box; background: #121215; color: #f4f4f5; border: 2px solid #3f3f46; padding: 8px; margin: 6px 0 4px; font-size: 13px; }
+    textarea, input { width: 100%; background: #121215; color: #f4f4f5; border: 2px solid #3f3f46; padding: 8px; margin: 6px 0 4px; font-size: 13px; }
     .row { display: flex; gap: 8px; }
-    .row > div { flex: 1; }
+    .row > div { flex: 1; min-width: 0; }
     button { background: #a3e635; color: #09090b; border: 2px solid #bef264; padding: 8px 14px; font-weight: 700; cursor: pointer; margin-top: 12px; }
     button:disabled { opacity: 0.6; cursor: wait; }
-    pre { background: #121215; border: 2px solid #27272a; padding: 12px; font-size: 12px; white-space: pre-wrap; }
+    pre { background: #121215; border: 2px solid #27272a; padding: 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
+    @media (max-width: 600px) {
+      body { padding: 10px; }
+      .wrap { padding: 14px; }
+      .row { flex-direction: column; gap: 0; }
+      textarea, input { font-size: 16px; }
+      button { width: 100%; }
+      pre { font-size: 11px; padding: 10px; }
+    }
   </style>
 </head>
 <body>

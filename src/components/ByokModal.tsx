@@ -56,17 +56,24 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-md rounded-sm border-2 border-zinc-500 bg-[#1A1A1E] p-5 space-y-4 shadow-[6px_6px_0px_#09090b]">
-        <div className="flex items-center justify-between border-b-2 border-zinc-700 pb-3">
-          <div>
-            <h2 className="text-sm font-bold text-zinc-100">BYOK LLM &amp; Router Settings</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="byok-modal-title"
+        className="w-full max-w-md max-h-[calc(100dvh-1rem)] sm:max-h-[90dvh] overflow-y-auto rounded-sm border-2 border-zinc-500 bg-[#1A1A1E] p-4 sm:p-5 space-y-4 shadow-[6px_6px_0px_#09090b]"
+      >
+        <div className="flex items-start justify-between gap-3 border-b-2 border-zinc-700 pb-3">
+          <div className="min-w-0">
+            <h2 id="byok-modal-title" className="text-sm font-bold text-zinc-100">
+              BYOK LLM &amp; Router Settings
+            </h2>
             <p className="text-[11px] text-zinc-400">
               Keys stay in this browser&apos;s localStorage and are sent only to the provider you
               choose. Avoid saving keys on shared machines.
             </p>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" className="shrink-0" onClick={onClose}>
             Close
           </Button>
         </div>
@@ -150,11 +157,11 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-3 border-t-2 border-zinc-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t-2 border-zinc-700">
           <Button variant="secondary" disabled={testing} onClick={handleTestKey}>
             {testing ? "Testing..." : "Test Connection"}
           </Button>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={onClose}>
               Cancel
             </Button>

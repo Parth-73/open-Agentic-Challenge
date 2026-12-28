@@ -133,20 +133,27 @@ export function PeerExplorerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-sm border-2 border-zinc-500 bg-[#1A1A1E] p-5 space-y-4 shadow-[6px_6px_0px_#09090b]">
-        <div className="flex items-center justify-between border-b-2 border-zinc-700 pb-3">
-          <div className="flex items-center gap-2">
-            <Globe className="w-4 h-4 text-fuchsia-400" />
-            <div>
-              <h2 className="text-sm font-bold text-zinc-100">Peer Agentic Site Explorer</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="peer-explorer-title"
+        className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[90vh] overflow-y-auto rounded-sm border-2 border-zinc-500 bg-[#1A1A1E] p-3 sm:p-5 space-y-4 shadow-[6px_6px_0px_#09090b]"
+      >
+        <div className="flex items-start justify-between gap-2 border-b-2 border-zinc-700 pb-3">
+          <div className="flex items-start gap-2 min-w-0">
+            <Globe className="w-4 h-4 mt-0.5 shrink-0 text-fuchsia-400" />
+            <div className="min-w-0">
+              <h2 id="peer-explorer-title" className="text-sm font-bold text-zinc-100">
+                Peer Agentic Site Explorer
+              </h2>
               <p className="text-[11px] text-zinc-400">
                 Discover a peer&apos;s <span className="font-mono">agent-manifest.json</span>, import
                 its networks onto the canvas, or run them directly.
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" className="shrink-0" onClick={onClose}>
             Close
           </Button>
         </div>
@@ -155,15 +162,20 @@ export function PeerExplorerModal({
           <label className="block text-xs font-semibold text-zinc-200" htmlFor="peer-manifest-url">
             Peer Manifest URL
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <Input
               id="peer-manifest-url"
               value={manifestUrl}
               onChange={(e) => setManifestUrl(e.target.value)}
               placeholder="https://peer-site.example/agent-manifest.json"
-              className="font-mono text-[11px]"
+              className="font-mono text-[11px] min-w-0 flex-1"
             />
-            <Button variant="purple" disabled={loadingManifest || !manifestUrl.trim()} onClick={handleLoadManifest}>
+            <Button
+              variant="purple"
+              className="w-full sm:w-auto shrink-0"
+              disabled={loadingManifest || !manifestUrl.trim()}
+              onClick={handleLoadManifest}
+            >
               {loadingManifest ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : (
@@ -233,7 +245,7 @@ export function PeerExplorerModal({
                     <div className="text-xs font-semibold text-zinc-100">{network.id}</div>
                     <div className="text-[11px] font-mono text-zinc-500">{network.network_file}</div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -270,7 +282,7 @@ export function PeerExplorerModal({
                   {preview.dag.nodes.length} nodes · {preview.dag.edges.length} edges vs current canvas
                 </div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" size="sm" onClick={() => setPreview(null)}>
                   Cancel
                 </Button>
@@ -371,8 +383,8 @@ export function PeerExplorerModal({
                 key={entry.agentId}
                 className="rounded-sm border border-zinc-700 bg-[#121215] p-2 space-y-1"
               >
-                <div className="flex items-center justify-between text-[11px] font-mono">
-                  <span className="text-fuchsia-300">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
+                  <span className="text-fuchsia-300 break-all">
                     {entry.agentId}
                     {entry.kind ? ` (${entry.kind})` : ""}
                   </span>
