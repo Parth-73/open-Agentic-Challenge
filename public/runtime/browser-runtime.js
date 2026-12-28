@@ -34,7 +34,7 @@
 
   // src/runtime/byok.ts
   function resolveChatEndpoint(config) {
-    const cleanBase = config.baseUrl.replace(/\/$/, "");
+    const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
     if (typeof window !== "undefined" && config.provider === "nvidia" && cleanBase.startsWith("https://integrate.api.nvidia.com")) {
       return "/nvidia-api/chat/completions";
     }

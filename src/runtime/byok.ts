@@ -44,15 +44,11 @@ export const PROVIDER_DEFAULTS: Record<ByokProvider, { baseUrl: string; model: s
   },
 };
 
-export function loadByokConfig(): ByokConfig {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      return JSON.parse(raw) as ByokConfig;
-    }
-  } catch {
-    // Ignore malformed localStorage entries
-  }
+export function isByokProvider(value: unknown): value is ByokProvider {
+  return typeof value === "string" && value in PROVIDER_DEFAULTS;
+}
+
+export function defaultByokConfig(): ByokConfig {
   return {
     provider: "demo",
     apiKey: "",
@@ -61,12 +57,50 @@ export function loadByokConfig(): ByokConfig {
   };
 }
 
-export function saveByokConfig(config: ByokConfig): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+/** Parses and validates persisted BYOK config, falling back to safe defaults. */
+export function parseByokConfig(raw: string | null): ByokConfig {
+  if (!raw) return defaultByokConfig();
+  try {
+    const parsed = JSON.parse(raw) as Partial<Record<keyof ByokConfig, unknown>> | null;
+    if (!parsed || typeof parsed !== "object") return defaultByokConfig();
+    const provider = isByokProvider(parsed.provider) ? parsed.provider : "demo";
+    const defaults = PROVIDER_DEFAULTS[provider];
+    return {
+      provider,
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+      baseUrl:
+        typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()
+          ? parsed.baseUrl.trim()
+          : defaults.baseUrl,
+      model:
+        typeof parsed.model === "string" && parsed.model.trim()
+          ? parsed.model.trim()
+          : defaults.model,
+    };
+  } catch {
+    return defaultByokConfig();
+  }
+}
+
+export function loadByokConfig(): ByokConfig {
+  try {
+    return parseByokConfig(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return defaultByokConfig();
+  }
+}
+
+export function saveByokConfig(config: ByokConfig): boolean {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function resolveChatEndpoint(config: ByokConfig): string {
-  const cleanBase = config.baseUrl.replace(/\/$/, "");
+  const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
   // Route NVIDIA NIM calls through /nvidia-api (Vite proxy in dev, Vercel Edge in prod) to avoid CORS blocks
   if (
     typeof window !== "undefined" &&
@@ -95,6 +129,9 @@ export async function callByokChat(
   }
 
   const endpoint = resolveChatEndpoint(config);
+  if (!/^https?:\/\//i.test(endpoint) && !endpoint.startsWith("/")) {
+    throw new Error(`Invalid LLM base URL: "${config.baseUrl}"`);
+  }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
