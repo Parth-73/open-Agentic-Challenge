@@ -65,6 +65,25 @@ export function AgentNodeCard({ data, selected }: NodeProps) {
             {nodeData.peerManifestUrl}
           </p>
         )}
+        {nodeData.dataUrl && (
+          <p className="text-[10px] font-mono text-cyan-300 truncate">{nodeData.dataUrl}</p>
+        )}
+        {nodeData.kind === "gate" && (
+          <span
+            className={`inline-block text-[10px] font-mono px-1.5 py-0.5 rounded-sm border ${
+              nodeData.gateApproved === true
+                ? "border-lime-500/60 bg-lime-950/50 text-lime-300"
+                : "border-rose-500/60 bg-rose-950/50 text-rose-300"
+            }`}
+          >
+            {nodeData.gateApproved === true ? "approved" : "blocked"}
+          </span>
+        )}
+        {nodeData.kind === "loop" && (
+          <span className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded-sm border border-purple-500/60 bg-purple-950/50 text-purple-300">
+            max {nodeData.maxIterations ?? 2} iterations
+          </span>
+        )}
       </div>
       <Handle
         type="source"

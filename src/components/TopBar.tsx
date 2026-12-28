@@ -61,7 +61,7 @@ export function TopBar({
         <Button
           variant={watchMode ? "destructive" : "secondary"}
           onClick={onToggleWatch}
-          title="Auto-run every 30s while tab is open"
+          title="Run immediately, then re-run the DAG every 30s while the tab is open"
         >
           <Radio className={`w-3.5 h-3.5 ${watchMode ? "animate-pulse" : ""}`} />
           {watchMode ? "Watching (30s)" : "Watch 30s"}
@@ -72,7 +72,7 @@ export function TopBar({
             Cancel Run
           </Button>
         ) : (
-          <Button onClick={onRun}>
+          <Button onClick={onRun} title="Run the DAG (Ctrl/Cmd+Enter)">
             <Play className="w-3.5 h-3.5" />
             Run in Browser
           </Button>

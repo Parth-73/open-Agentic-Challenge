@@ -26,6 +26,7 @@ import { buildStandaloneHtml } from "../utils/exportStandaloneHtml";
 import { makeUniqueId } from "../utils/ids";
 
 const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
+const WATCH_INTERVAL_MS = 30_000;
 
 function loadInitialDag(): AgentDagSpec {
   try {
@@ -412,15 +413,30 @@ export function useDagWorkspace() {
     };
   }, []);
 
+  const handleRunRef = useRef(handleRun);
+  handleRunRef.current = handleRun;
+
   useEffect(() => {
     if (!watchMode) return;
+    // Run immediately when watch mode is enabled, then on a steady interval.
+    // handleRun guards against overlapping runs via runAbortRef.
+    void handleRunRef.current();
     const timer = window.setInterval(() => {
-      if (!isRunning) {
-        void handleRun();
-      }
-    }, 30000);
+      void handleRunRef.current();
+    }, WATCH_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [watchMode, isRunning, handleRun]);
+  }, [watchMode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        void handleRunRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const downloadFile = (filename: string, content: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
