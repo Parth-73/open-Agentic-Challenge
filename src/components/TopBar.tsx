@@ -1,4 +1,5 @@
-import { Download, KeyRound, Play, ExternalLink, Radio, Square, Globe } from "lucide-react";
+import { useState } from "react";
+import { Download, KeyRound, Play, ExternalLink, Radio, Square, Globe, Share2 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { PROVIDER_DEFAULTS, type ByokConfig } from "../runtime/byok";
@@ -11,6 +12,7 @@ interface TopBarProps {
   onExportBundle: () => void;
   onOpenByok: () => void;
   onOpenPeerExplorer: () => void;
+  onShare: () => Promise<boolean>;
   onRun: () => void;
   onCancelRun: () => void;
 }
@@ -23,9 +25,18 @@ export function TopBar({
   onExportBundle,
   onOpenByok,
   onOpenPeerExplorer,
+  onShare,
   onRun,
   onCancelRun,
 }: TopBarProps) {
+  const [shareState, setShareState] = useState<"idle" | "copied" | "failed">("idle");
+
+  const handleShareClick = async () => {
+    const ok = await onShare();
+    setShareState(ok ? "copied" : "failed");
+    window.setTimeout(() => setShareState("idle"), 1800);
+  };
+
   return (
     <header className="border-b-2 border-zinc-700 bg-[#1A1A1E] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3">
@@ -59,6 +70,14 @@ export function TopBar({
         <Button variant="secondary" onClick={onOpenPeerExplorer} title="Discover and run peer agentic sites">
           <Globe className="w-3.5 h-3.5 text-fuchsia-400" />
           Discover Peers
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={handleShareClick}
+          title="Copy a shareable link to this DAG, layout, and run input"
+        >
+          <Share2 className="w-3.5 h-3.5 text-cyan-400" />
+          {shareState === "copied" ? "Link Copied!" : shareState === "failed" ? "Copy Failed" : "Share"}
         </Button>
         <Button variant="purple" onClick={onOpenByok}>
           <KeyRound className="w-3.5 h-3.5" />

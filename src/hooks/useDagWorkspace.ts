@@ -31,10 +31,17 @@ import {
 } from "../utils/workspaceStorage";
 import { canConnectDag } from "../utils/dagEdges";
 import { networkToDagSpec, type NetworkDagInput } from "../utils/networkToDag";
+import { buildShareUrl, decodeShareFromHash } from "../utils/shareLink";
 
 const WATCH_INTERVAL_MS = 30_000;
 
 function loadInitialWorkspace(): { dag: AgentDagSpec; layoutDir: LayoutDir; runInput: string } {
+  if (typeof location !== "undefined") {
+    const shared = decodeShareFromHash(location.hash);
+    if (shared) {
+      return { dag: shared.dag, layoutDir: shared.layoutDir, runInput: shared.runInput };
+    }
+  }
   const storage = typeof localStorage !== "undefined" ? localStorage : undefined;
   const loaded = loadWorkspace(storage);
   return {
@@ -70,6 +77,18 @@ export function useDagWorkspace() {
     const storage = typeof localStorage !== "undefined" ? localStorage : undefined;
     saveWorkspace(storage, activeDag, layoutDir, runInput);
   }, [activeDag, layoutDir, runInput]);
+
+  useEffect(() => {
+    // A shared link is imported once; strip the hash so refreshes do not
+    // overwrite subsequent local edits with the original shared snapshot.
+    if (
+      typeof window !== "undefined" &&
+      typeof location !== "undefined" &&
+      location.hash.startsWith("#ws=")
+    ) {
+      window.history.replaceState(null, "", `${location.pathname}${location.search}`);
+    }
+  }, []);
 
   const commitDag = useCallback((updater: (prev: AgentDagSpec) => AgentDagSpec) => {
     dispatch({ type: "commit", updater });
@@ -444,6 +463,23 @@ export function useDagWorkspace() {
     downloadFile(`${activeDag.id}.index.html`, html, "text/html");
   };
 
+  const handleShare = useCallback(async (): Promise<boolean> => {
+    try {
+      const base =
+        typeof location !== "undefined" && location.href
+          ? location.href
+          : "http://localhost/";
+      const url = buildShareUrl(base, { dag: activeDag, layoutDir, runInput });
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, [activeDag, layoutDir, runInput]);
+
   const updateByok = (next: ByokConfig) => {
     setByok(next);
     saveByokConfig(next);
@@ -494,6 +530,7 @@ export function useDagWorkspace() {
     handleCancelRun,
     downloadJson,
     handleDownloadHtml,
+    handleShare,
     updateNode: (updated: AgentDagNode) =>
       commitDag((prev) => ({
         ...prev,

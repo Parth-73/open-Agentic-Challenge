@@ -25,6 +25,7 @@ export default function App() {
         }
         onOpenByok={() => setShowByok(true)}
         onOpenPeerExplorer={() => setShowPeerExplorer(true)}
+        onShare={ws.handleShare}
         onRun={ws.handleRun}
         onCancelRun={ws.handleCancelRun}
       />
