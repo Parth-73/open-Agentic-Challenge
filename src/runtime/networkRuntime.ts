@@ -6,6 +6,7 @@ import {
   fetchWithTimeout,
 } from "./fetchTimeout";
 import { estimateUsageCost } from "./pricing";
+import { consumeSseResponseBody } from "./sse";
 
 /**
  * Standalone Open Agentic Web runtime.
@@ -72,6 +73,8 @@ export interface RunNetworkOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   retryDelayMs?: number;
+  /** Receives streamed LLM deltas: (agentId, delta, accumulated for current call). */
+  onToken?: (agentId: string, delta: string, accumulated: string) => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -419,20 +422,26 @@ export async function runAgentNetwork(
       const promptWithPayload = fetchedPayload
         ? `${promptText}\n\nFetched Live Payload:\n${fetchedPayload}`
         : promptText;
+      const wantsStream = typeof options.onToken === "function";
+      const requestBody: Record<string, unknown> = {
+        model: config.model,
+        messages: [
+          { role: "system", content: agent.instructions },
+          { role: "user", content: promptWithPayload },
+        ],
+        temperature: 0.3,
+      };
+      if (wantsStream) {
+        requestBody.stream = true;
+        requestBody.stream_options = { include_usage: true };
+      }
       const llmRes = await fetchWithTimeout(
         fetchImpl,
         endpoint,
         {
           method: "POST",
           headers,
-          body: JSON.stringify({
-            model: config.model,
-            messages: [
-              { role: "system", content: agent.instructions },
-              { role: "user", content: promptWithPayload },
-            ],
-            temperature: 0.3,
-          }),
+          body: JSON.stringify(requestBody),
         },
         timeoutMs,
         options.signal
@@ -443,13 +452,28 @@ export async function runAgentNetwork(
           `BYOK LLM error (${llmRes.status}) at agent "${agentId}"`
         );
       }
-      const llmJson = (await llmRes.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        usage?: unknown;
-      };
-      const usage = parseNetworkUsage(llmJson.usage);
+      const contentType = llmRes.headers.get("content-type")?.toLowerCase() ?? "";
+      let text = "";
+      let rawUsage: unknown = undefined;
+      if (wantsStream && contentType.includes("text/event-stream") && llmRes.body) {
+        const streamed = await consumeSseResponseBody(
+          llmRes.body,
+          (delta, accumulated) => options.onToken!(agentId, delta, accumulated),
+          { signal: options.signal }
+        );
+        text = streamed.content.trim();
+        rawUsage = streamed.usage;
+      } else {
+        const llmJson = (await llmRes.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          usage?: unknown;
+        };
+        text = llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+        rawUsage = llmJson.usage;
+      }
+      const usage = parseNetworkUsage(rawUsage);
       return {
-        text: llmJson.choices?.[0]?.message?.content?.trim() ?? "",
+        text,
         ...(usage !== undefined
           ? {
               tokens: usage.totalTokens,

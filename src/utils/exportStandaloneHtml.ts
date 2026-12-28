@@ -71,53 +71,113 @@ const RUNNER_SCRIPT = String.raw`
     return ordered;
   }
 
-  function callLLM(cfg, systemPrompt, userPrompt) {
+  function usageResult(content, usage) {
+    var tokens = 0;
+    var promptTokens = 0;
+    var completionTokens = 0;
+    if (usage && typeof usage === "object") {
+      var pt = typeof usage.prompt_tokens === "number" && isFinite(usage.prompt_tokens) && usage.prompt_tokens >= 0 ? usage.prompt_tokens : null;
+      var ct = typeof usage.completion_tokens === "number" && isFinite(usage.completion_tokens) && usage.completion_tokens >= 0 ? usage.completion_tokens : null;
+      promptTokens = pt || 0;
+      completionTokens = ct || 0;
+      if (typeof usage.total_tokens === "number" && isFinite(usage.total_tokens) && usage.total_tokens >= 0) {
+        tokens = usage.total_tokens;
+      } else {
+        tokens = promptTokens + completionTokens;
+      }
+    }
+    return {
+      content: (content || "(empty response)").trim(),
+      tokens: tokens,
+      promptTokens: promptTokens,
+      completionTokens: completionTokens
+    };
+  }
+
+  async function callLLM(cfg, systemPrompt, userPrompt, onDelta) {
     var endpoint = cfg.baseUrl.trim().replace(/\/+$/, "") + "/chat/completions";
     var headers = { "Content-Type": "application/json" };
     if (cfg.key) headers["Authorization"] = "Bearer " + cfg.key;
-    return fetch(endpoint, {
+    var requestBody = {
+      model: cfg.model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt }
+      ],
+      temperature: 0.3
+    };
+    var wantsStream = typeof onDelta === "function";
+    if (wantsStream) {
+      requestBody.stream = true;
+      requestBody.stream_options = { include_usage: true };
+    }
+    var res = await fetch(endpoint, {
       method: "POST",
       headers: headers,
-      body: JSON.stringify({
-        model: cfg.model,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt }
-        ],
-        temperature: 0.3
-      })
-    }).then(function (res) {
-      if (!res.ok) {
-        return res.text().then(function (text) {
-          throw new Error("LLM request failed (" + res.status + "): " + text.slice(0, 200));
-        });
-      }
-      return res.json();
-    }).then(function (json) {
-      var choice = json.choices && json.choices[0];
-      var content = choice && choice.message && choice.message.content;
-      var usage = json.usage;
-      var tokens = 0;
-      var promptTokens = 0;
-      var completionTokens = 0;
-      if (usage && typeof usage === "object") {
-        var pt = typeof usage.prompt_tokens === "number" && isFinite(usage.prompt_tokens) && usage.prompt_tokens >= 0 ? usage.prompt_tokens : null;
-        var ct = typeof usage.completion_tokens === "number" && isFinite(usage.completion_tokens) && usage.completion_tokens >= 0 ? usage.completion_tokens : null;
-        promptTokens = pt || 0;
-        completionTokens = ct || 0;
-        if (typeof usage.total_tokens === "number" && isFinite(usage.total_tokens) && usage.total_tokens >= 0) {
-          tokens = usage.total_tokens;
-        } else {
-          tokens = promptTokens + completionTokens;
+      body: JSON.stringify(requestBody)
+    });
+    if (!res.ok) {
+      var errorText = await res.text();
+      throw new Error("LLM request failed (" + res.status + "): " + errorText.slice(0, 200));
+    }
+    var contentType = "";
+    try {
+      contentType = res.headers && res.headers.get ? (res.headers.get("content-type") || "") : "";
+    } catch (ignoreHeaders) {}
+    contentType = contentType.toLowerCase();
+    if (wantsStream && contentType.indexOf("text/event-stream") >= 0 && res.body && res.body.getReader) {
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var streamContent = "";
+      var streamUsage = null;
+      var doneSeen = false;
+      var handleLine = function (rawLine) {
+        if (doneSeen) return;
+        var line = rawLine.trim();
+        if (!line || line.charAt(0) === ":" || line.indexOf("event:") === 0) return;
+        if (line.indexOf("data:") !== 0) return;
+        var payload = line.slice(5).trim();
+        if (!payload) return;
+        if (payload === "[DONE]") {
+          doneSeen = true;
+          return;
+        }
+        try {
+          var parsed = JSON.parse(payload);
+          var choice = parsed.choices && parsed.choices[0];
+          var delta = choice && choice.delta && choice.delta.content;
+          if (typeof delta !== "string" && streamContent.length === 0 && choice && choice.message) {
+            delta = choice.message.content;
+          }
+          if (typeof delta === "string" && delta.length > 0) {
+            streamContent += delta;
+            onDelta(delta, streamContent);
+          }
+          if (parsed.usage) streamUsage = parsed.usage;
+        } catch (ignoreChunk) {}
+      };
+      for (;;) {
+        var readResult = await reader.read();
+        if (readResult.done) break;
+        if (readResult.value) {
+          buffer += decoder.decode(readResult.value, { stream: true });
+          var newlineIndex = buffer.indexOf("\n");
+          while (newlineIndex >= 0) {
+            handleLine(buffer.slice(0, newlineIndex));
+            buffer = buffer.slice(newlineIndex + 1);
+            newlineIndex = buffer.indexOf("\n");
+          }
         }
       }
-      return {
-        content: (content || "(empty response)").trim(),
-        tokens: tokens,
-        promptTokens: promptTokens,
-        completionTokens: completionTokens
-      };
-    });
+      buffer += decoder.decode();
+      if (buffer.trim()) handleLine(buffer);
+      return usageResult(streamContent, streamUsage);
+    }
+    var json = await res.json();
+    var choice = json.choices && json.choices[0];
+    var content = choice && choice.message && choice.message.content;
+    return usageResult(content, json.usage);
   }
 
   runBtn.onclick = async function () {
@@ -175,7 +235,10 @@ const RUNNER_SCRIPT = String.raw`
           for (;;) {
             try {
               if (!key) return "[Offline Demo] " + id + ": " + agent.instructions;
-              var llmResult = await callLLM(cfg, agent.instructions || id, promptText);
+              var llmResult = await callLLM(cfg, agent.instructions || id, promptText, function (delta, accumulated) {
+                var preview = lines.concat(["[streaming " + id + "]\n" + accumulated]).join("\n\n");
+                out.textContent = preview;
+              });
               runTokens += llmResult.tokens || 0;
               runPromptTokens += llmResult.promptTokens || 0;
               runCompletionTokens += llmResult.completionTokens || 0;

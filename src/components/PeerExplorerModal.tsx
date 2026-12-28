@@ -42,6 +42,7 @@ export function PeerExplorerModal({
     dag: AgentDagSpec;
     diff: DagDiff;
   } | null>(null);
+  const [liveStream, setLiveStream] = useState<{ agentId: string; text: string } | null>(null);
 
   const handleLoadManifest = async () => {
     setLoadingManifest(true);
@@ -50,6 +51,7 @@ export function PeerExplorerModal({
     setRunResult(null);
     setManifest(null);
     setPreview(null);
+    setLiveStream(null);
     try {
       const resolved = resolvePeerUrl(manifestUrl);
       const nextManifest = await fetchPeerManifest(manifestUrl);
@@ -105,8 +107,17 @@ export function PeerExplorerModal({
     setError(null);
     setNotice(null);
     setRunResult(null);
+    setLiveStream(null);
+    let lastFlush = 0;
     try {
-      const result = await runAgentNetwork(manifestUrl, prompt, byok, networkId);
+      const result = await runAgentNetwork(manifestUrl, prompt, byok, networkId, {
+        onToken: (agentId, _delta, accumulated) => {
+          const now = performance.now();
+          if (now - lastFlush < 100) return;
+          lastFlush = now;
+          setLiveStream({ agentId, text: accumulated });
+        },
+      });
       setRunResult(result);
       setNotice(
         `Executed "${result.network}" on ${result.site} (${result.trace.length} agent(s)${
@@ -117,6 +128,7 @@ export function PeerExplorerModal({
       setError(err instanceof Error ? err.message : "Failed to run network");
     } finally {
       setBusyNetworkId(null);
+      setLiveStream(null);
     }
   };
 
@@ -186,6 +198,17 @@ export function PeerExplorerModal({
         {notice && (
           <div className="rounded-sm border-2 border-lime-500 bg-lime-950/50 px-2.5 py-2 text-[11px] font-mono break-words text-lime-200">
             {notice}
+          </div>
+        )}
+
+        {liveStream && (
+          <div className="rounded-sm border-2 border-purple-600 bg-[#121215] p-2 space-y-1">
+            <div className="text-[10px] font-mono text-purple-300">
+              Streaming from agent &ldquo;{liveStream.agentId}&rdquo;...
+            </div>
+            <pre className="text-[11px] text-zinc-300 whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+              {liveStream.text}
+            </pre>
           </div>
         )}
 

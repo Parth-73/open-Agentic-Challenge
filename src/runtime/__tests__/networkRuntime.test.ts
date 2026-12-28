@@ -525,3 +525,90 @@ describe("networkRuntime cost estimation", () => {
     expect(result.totalCostUsd).toBeCloseTo(0.00045, 10);
   });
 });
+
+describe("networkRuntime streaming", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "k",
+    baseUrl: "https://api.example.test/v1",
+    model: "gpt-4o-mini",
+  };
+
+  function sseResponse(chunks: string[]): Response {
+    const encoder = new TextEncoder();
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } }
+    );
+  }
+
+  it("streams SSE token deltas from agents and records usage/cost", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/agent-manifest.json")) {
+        return jsonResponse({ site_name: "S", networks: [{ id: "n", network_file: "/n.json" }] });
+      }
+      if (url.endsWith("/n.json")) {
+        return jsonResponse({
+          id: "n",
+          front_agent: "a",
+          agents: { a: { instructions: "step" } },
+        });
+      }
+      const body = JSON.parse(String(init?.body));
+      expect(body.stream).toBe(true);
+      expect(body.stream_options).toEqual({ include_usage: true });
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}\n\ndata: [DONE]\n\n',
+      ]);
+    }) as unknown as typeof fetch;
+    const tokens: Array<{ agentId: string; delta: string; accumulated: string }> = [];
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      {
+        fetchImpl,
+        onToken: (agentId, delta, accumulated) => tokens.push({ agentId, delta, accumulated }),
+      }
+    );
+    expect(tokens).toEqual([
+      { agentId: "a", delta: "Hel", accumulated: "Hel" },
+      { agentId: "a", delta: "lo", accumulated: "Hello" },
+    ]);
+    expect(result.trace[0].output).toBe("Hello");
+    expect(result.trace[0].tokens).toBe(1500);
+    expect(result.trace[0].costUsd).toBeCloseTo(0.00045, 10);
+  });
+
+  it("falls back to JSON when the server ignores streaming", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/agent-manifest.json")) {
+        return jsonResponse({ networks: [{ id: "n", network_file: "/n.json" }] });
+      }
+      if (url.endsWith("/n.json")) {
+        return jsonResponse({ id: "n", front_agent: "a", agents: { a: { instructions: "step" } } });
+      }
+      return jsonResponse({ choices: [{ message: { content: "plain" } }] });
+    }) as unknown as typeof fetch;
+    const tokens: string[] = [];
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl, onToken: (_id, delta) => tokens.push(delta) }
+    );
+    expect(tokens).toEqual([]);
+    expect(result.trace[0].output).toBe("plain");
+  });
+});

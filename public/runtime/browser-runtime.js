@@ -36,6 +36,103 @@
     }
   }
 
+  // src/runtime/sse.ts
+  function createSseChatAccumulator() {
+    let buffer = "";
+    let content = "";
+    let usage = void 0;
+    let doneSeen = false;
+    const handleLine = (rawLine, deltas) => {
+      if (doneSeen) return;
+      const line = rawLine.trim();
+      if (!line || line.startsWith(":") || line.startsWith("event:")) return;
+      if (!line.startsWith("data:")) return;
+      const payload = line.slice(5).trim();
+      if (!payload) return;
+      if (payload === "[DONE]") {
+        doneSeen = true;
+        return;
+      }
+      try {
+        const parsed = JSON.parse(payload);
+        const delta = parsed.choices?.[0]?.delta?.content ?? (content.length === 0 ? parsed.choices?.[0]?.message?.content : void 0);
+        if (typeof delta === "string" && delta.length > 0) {
+          content += delta;
+          deltas.push(delta);
+        }
+        if (parsed.usage !== void 0 && parsed.usage !== null) {
+          usage = parsed.usage;
+        }
+      } catch {
+      }
+    };
+    return {
+      feed(chunk) {
+        const deltas = [];
+        buffer += chunk;
+        let newlineIndex = buffer.indexOf("\n");
+        while (newlineIndex >= 0) {
+          handleLine(buffer.slice(0, newlineIndex), deltas);
+          buffer = buffer.slice(newlineIndex + 1);
+          newlineIndex = buffer.indexOf("\n");
+        }
+        return deltas;
+      },
+      finish() {
+        const deltas = [];
+        if (buffer.trim()) handleLine(buffer, deltas);
+        buffer = "";
+        return deltas;
+      },
+      content: () => content,
+      usage: () => usage,
+      isDone: () => doneSeen
+    };
+  }
+  async function consumeSseResponseBody(body, onDelta, options = {}) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    const accumulator = createSseChatAccumulator();
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      void reader.cancel().catch(() => {
+      });
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        const deltas = accumulator.feed(decoder.decode(value, { stream: true }));
+        for (const delta of deltas) {
+          onDelta(delta, accumulator.content());
+        }
+      }
+      const finalText = decoder.decode();
+      const tailDeltas = finalText ? accumulator.feed(finalText) : [];
+      for (const delta of tailDeltas) {
+        onDelta(delta, accumulator.content());
+      }
+      for (const delta of accumulator.finish()) {
+        onDelta(delta, accumulator.content());
+      }
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+      try {
+        reader.releaseLock();
+      } catch {
+      }
+    }
+    if (aborted || options.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const content = accumulator.content();
+    const usage = accumulator.usage();
+    return usage !== void 0 ? { content, usage } : { content };
+  }
+
   // src/runtime/byok.ts
   var ByokRequestError = class extends Error {
     constructor(status, message) {
@@ -364,20 +461,26 @@ ${upstream}` : ""].filter(Boolean).join("\n\n");
 
 Fetched Live Payload:
 ${fetchedPayload}` : promptText;
+        const wantsStream = typeof options.onToken === "function";
+        const requestBody = {
+          model: config.model,
+          messages: [
+            { role: "system", content: agent.instructions },
+            { role: "user", content: promptWithPayload }
+          ],
+          temperature: 0.3
+        };
+        if (wantsStream) {
+          requestBody.stream = true;
+          requestBody.stream_options = { include_usage: true };
+        }
         const llmRes = await fetchWithTimeout(
           fetchImpl,
           endpoint,
           {
             method: "POST",
             headers,
-            body: JSON.stringify({
-              model: config.model,
-              messages: [
-                { role: "system", content: agent.instructions },
-                { role: "user", content: promptWithPayload }
-              ],
-              temperature: 0.3
-            })
+            body: JSON.stringify(requestBody)
           },
           timeoutMs,
           options.signal
@@ -388,10 +491,25 @@ ${fetchedPayload}` : promptText;
             `BYOK LLM error (${llmRes.status}) at agent "${agentId}"`
           );
         }
-        const llmJson = await llmRes.json();
-        const usage = parseNetworkUsage(llmJson.usage);
+        const contentType = llmRes.headers.get("content-type")?.toLowerCase() ?? "";
+        let text = "";
+        let rawUsage = void 0;
+        if (wantsStream && contentType.includes("text/event-stream") && llmRes.body) {
+          const streamed = await consumeSseResponseBody(
+            llmRes.body,
+            (delta, accumulated) => options.onToken(agentId, delta, accumulated),
+            { signal: options.signal }
+          );
+          text = streamed.content.trim();
+          rawUsage = streamed.usage;
+        } else {
+          const llmJson = await llmRes.json();
+          text = llmJson.choices?.[0]?.message?.content?.trim() ?? "";
+          rawUsage = llmJson.usage;
+        }
+        const usage = parseNetworkUsage(rawUsage);
         return {
-          text: llmJson.choices?.[0]?.message?.content?.trim() ?? "",
+          text,
           ...usage !== void 0 ? {
             tokens: usage.totalTokens,
             ...usage.promptTokens !== void 0 ? { promptTokens: usage.promptTokens } : {},

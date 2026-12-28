@@ -1,4 +1,5 @@
 import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetchTimeout";
+import { consumeSseResponseBody } from "./sse";
 
 export type ByokProvider = "demo" | "nvidia" | "otari" | "openrouter" | "openai" | "ollama";
 
@@ -244,7 +245,16 @@ export async function callByokChatWithUsage(
 
   const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
   if (wantsStream && contentType.includes("text/event-stream") && res.body) {
-    return readSseChatStream(res.body, options.onToken!, options.signal);
+    const streamed = await consumeSseResponseBody(
+      res.body,
+      (delta) => options.onToken!(delta),
+      { signal: options.signal }
+    );
+    const streamedContent = streamed.content.trim() || "(empty response)";
+    const streamedUsage = parseUsage(streamed.usage);
+    return streamedUsage
+      ? { content: streamedContent, usage: streamedUsage }
+      : { content: streamedContent };
   }
 
   const data = (await res.json()) as {
@@ -254,87 +264,6 @@ export async function callByokChatWithUsage(
   const content = data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
   const usage = parseUsage(data.usage);
   return usage ? { content, usage } : { content };
-}
-
-async function readSseChatStream(
-  body: ReadableStream<Uint8Array>,
-  onToken: (delta: string) => void,
-  signal?: AbortSignal
-): Promise<ChatResult> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let content = "";
-  let usage: ChatUsage | undefined;
-  let doneSeen = false;
-  let aborted = false;
-
-  const handleLine = (rawLine: string) => {
-    if (doneSeen) return;
-    const line = rawLine.trim();
-    if (!line || line.startsWith(":") || line.startsWith("event:")) return;
-    if (!line.startsWith("data:")) return;
-    const payload = line.slice(5).trim();
-    if (!payload) return;
-    if (payload === "[DONE]") {
-      doneSeen = true;
-      return;
-    }
-    try {
-      const parsed = JSON.parse(payload) as {
-        choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
-        usage?: unknown;
-      };
-      const delta =
-        parsed.choices?.[0]?.delta?.content ??
-        (content.length === 0 ? parsed.choices?.[0]?.message?.content : undefined);
-      if (typeof delta === "string" && delta.length > 0) {
-        content += delta;
-        onToken(delta);
-      }
-      const nextUsage = parseUsage(parsed.usage);
-      if (nextUsage) usage = nextUsage;
-    } catch {
-      // Ignore malformed SSE chunks; later valid chunks may still arrive.
-    }
-  };
-
-  const onAbort = () => {
-    aborted = true;
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        buffer += decoder.decode(value, { stream: true });
-        let newlineIndex = buffer.indexOf("\n");
-        while (newlineIndex >= 0) {
-          handleLine(buffer.slice(0, newlineIndex));
-          buffer = buffer.slice(newlineIndex + 1);
-          newlineIndex = buffer.indexOf("\n");
-        }
-      }
-    }
-    buffer += decoder.decode();
-    if (buffer.trim()) handleLine(buffer);
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    try {
-      reader.releaseLock();
-    } catch {
-      // Reader may already be released after cancellation.
-    }
-  }
-
-  if (aborted || signal?.aborted) {
-    throw new DOMException("Aborted", "AbortError");
-  }
-  const trimmed = content.trim() || "(empty response)";
-  return usage ? { content: trimmed, usage } : { content: trimmed };
 }
 
 export async function callByokChat(

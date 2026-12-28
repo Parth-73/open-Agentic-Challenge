@@ -388,3 +388,73 @@ describe("standalone runner cost estimation", () => {
     expect(out.textContent).toContain("est. cost: $0.000450");
   });
 });
+
+describe("standalone runner streaming", () => {
+  it("streams SSE responses into live output and final totals", async () => {
+    const { manifest, network } = compileDagToAgenticSpec({
+      id: "s",
+      name: "S",
+      description: "S",
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent",
+          position: { x: 0, y: 0 },
+          data: { label: "A", kind: "causal_agent", instructions: "step", status: "idle" },
+        },
+      ],
+      edges: [],
+    });
+    const html = buildStandaloneHtml(manifest, network);
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/)!;
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/)!;
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch[1] },
+      out,
+      run,
+      prompt: { value: "q" },
+      key: { value: "sk-test" },
+      "base-url": { value: "https://api.example.test/v1" },
+      model: { value: "gpt-4o-mini" },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    const encoder = new TextEncoder();
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    const mockFetch = async (_input: string | URL | Request, init?: RequestInit) => {
+      const bodyJson = JSON.parse(String(init?.body));
+      expect(bodyJson.stream).toBe(true);
+      return new Response(body, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    new Function("document", "fetch", runnerMatch[1])(doc, mockFetch);
+    const runPromise = run.onclick!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    streamController.enqueue(
+      encoder.encode('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n')
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(out.textContent).toContain("[streaming a]");
+    expect(out.textContent).toContain("Hel");
+    streamController.enqueue(
+      encoder.encode(
+        'data: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}\n\ndata: [DONE]\n\n'
+      )
+    );
+    streamController.close();
+    await runPromise;
+
+    expect(out.textContent).toContain("Hello");
+    expect(out.textContent).not.toContain("[streaming a]");
+    expect(out.textContent).toContain("Total tokens: 1500");
+    expect(out.textContent).toContain("est. cost: $0.000450");
+  });
+});
