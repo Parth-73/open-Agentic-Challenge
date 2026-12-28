@@ -37,6 +37,11 @@ export interface ExecuteDagOptions {
   fetchImpl?: typeof fetch;
   /** Base backoff delay between retries (multiplied by attempt number). */
   retryDelayMs?: number;
+  /**
+   * Receives incremental streamed LLM output while a node is running.
+   * `accumulated` is the text received for the current attempt/iteration.
+   */
+  onToken?: (nodeId: string, delta: string, accumulated: string) => void;
 }
 
 export function isRetryableNodeError(err: unknown): boolean {
@@ -322,6 +327,15 @@ export async function executeDagInBrowser(
       };
     };
 
+    const buildTokenCallback = () => {
+      if (!options.onToken) return undefined;
+      let accumulated = "";
+      return (delta: string) => {
+        accumulated += delta;
+        options.onToken!(node.id, delta, accumulated);
+      };
+    };
+
     if (node.data.kind === "loop") {
       const rawIterations = node.data.maxIterations ?? 2;
       const maxIterations = Math.min(
@@ -339,7 +353,7 @@ export async function executeDagInBrowser(
           byok,
           node.data.instructions ?? node.data.label,
           prompt,
-          { signal: options.signal, timeoutMs, fetchImpl }
+          { signal: options.signal, timeoutMs, fetchImpl, onToken: buildTokenCallback() }
         );
         tokensUsed += out.usage?.totalTokens ?? 0;
         promptTokensUsed += out.usage?.promptTokens ?? 0;
@@ -361,7 +375,7 @@ export async function executeDagInBrowser(
       byok,
       node.data.instructions ?? node.data.label,
       basePrompt,
-      { signal: options.signal, timeoutMs, fetchImpl }
+      { signal: options.signal, timeoutMs, fetchImpl, onToken: buildTokenCallback() }
     );
     tokensUsed += llmOut.usage?.totalTokens ?? 0;
     promptTokensUsed += llmOut.usage?.promptTokens ?? 0;

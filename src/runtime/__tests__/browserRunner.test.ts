@@ -666,3 +666,98 @@ describe("browserRunner auxiliary fetch retries and peer normalization", () => {
     expect(logs[0].output).toContain("Discovered peer site \"Peer Site\"");
   });
 });
+
+describe("browserRunner streaming tokens", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "m",
+  };
+
+  function sse(chunks: string[]): Response {
+    const encoder = new TextEncoder();
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } }
+    );
+  }
+
+  it("emits incremental deltas with accumulated text for each node", async () => {
+    const fetchImpl = (async () =>
+      sse([
+        'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n',
+        "data: [DONE]\n\n",
+      ])) as unknown as typeof fetch;
+    const events: Array<{ nodeId: string; delta: string; accumulated: string }> = [];
+    const dag = {
+      id: "s",
+      name: "S",
+      description: "S",
+      edges: [],
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "A", kind: "causal_agent" as const, instructions: "x", status: "idle" as const },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, {
+      fetchImpl,
+      onToken: (nodeId, delta, accumulated) => events.push({ nodeId, delta, accumulated }),
+    });
+    expect(events).toEqual([
+      { nodeId: "a", delta: "Hel", accumulated: "Hel" },
+      { nodeId: "a", delta: "lo", accumulated: "Hello" },
+    ]);
+    expect(logs[0].output).toBe("Hello");
+    expect(logs[0].status).toBe("success");
+  });
+
+  it("resets accumulated streamed text between loop iterations", async () => {
+    let call = 0;
+    const fetchImpl = (async () => {
+      call += 1;
+      return sse([
+        `data: {"choices":[{"delta":{"content":"iter-${call}"}}]}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+    }) as unknown as typeof fetch;
+    const lasts: string[] = [];
+    const dag = {
+      id: "l",
+      name: "L",
+      description: "L",
+      edges: [],
+      nodes: [
+        {
+          id: "loop",
+          type: "loop" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Loop",
+            kind: "loop" as const,
+            instructions: "iterate",
+            maxIterations: 2,
+            status: "idle" as const,
+          },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, {
+      fetchImpl,
+      onToken: (_nodeId, _delta, accumulated) => lasts.push(accumulated),
+    });
+    expect(lasts).toEqual(["iter-1", "iter-2"]);
+    expect(logs[0].output).toContain("[Iteration 1/2]\niter-1");
+    expect(logs[0].output).toContain("[Iteration 2/2]\niter-2");
+  });
+});

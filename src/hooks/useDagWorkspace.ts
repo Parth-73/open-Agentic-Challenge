@@ -389,8 +389,16 @@ export function useDagWorkspace() {
 
     try {
       const start = performance.now();
+      const lastLiveFlush = new Map<string, number>();
       const runLogs = await executeDagInBrowser(activeDag, runInput, byok, updateNodeStatus, {
         signal: controller.signal,
+        onToken: (nodeId, _delta, accumulated) => {
+          const now = performance.now();
+          const last = lastLiveFlush.get(nodeId) ?? 0;
+          if (now - last < 100) return;
+          lastLiveFlush.set(nodeId, now);
+          updateNodeStatus(nodeId, "running", `… ${accumulated}`);
+        },
       });
       setLogs(runLogs);
       setRunHistory(

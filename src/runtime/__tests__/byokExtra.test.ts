@@ -185,3 +185,97 @@ describe("byok token usage", () => {
     expect((await callByokChatWithUsage(BASE, "sys", "user", { fetchImpl: badFetch })).usage).toBeUndefined();
   });
 });
+
+describe("byok SSE streaming", () => {
+  function sseResponse(chunks: string[], contentType = "text/event-stream"): Response {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": contentType } });
+  }
+
+  it("requests streaming, emits token deltas, and parses usage from the stream", async () => {
+    const deltas: string[] = [];
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.stream).toBe(true);
+      expect(body.stream_options).toEqual({ include_usage: true });
+      return sseResponse([
+        ': keepalive\n\n',
+        'data: {"choices":[{"delta":{"content":"Hel',
+        'lo"}}]}\n\ndata: {"choices":[{"delta":{"content":" world"}}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}\n\n',
+        "data: [DONE]\n\n",
+        'data: {"choices":[{"delta":{"content":"ignored-after-done"}}]}\n',
+      ]);
+    }) as unknown as typeof fetch;
+
+    const result = await callByokChatWithUsage(BASE, "sys", "user", {
+      fetchImpl,
+      onToken: (delta) => deltas.push(delta),
+    });
+
+    expect(deltas).toEqual(["Hello", " world"]);
+    expect(result.content).toBe("Hello world");
+    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+  });
+
+  it("falls back to a JSON body when a server ignores the stream option", async () => {
+    const deltas: string[] = [];
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: "  plain  " } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    const result = await callByokChatWithUsage(BASE, "sys", "user", {
+      fetchImpl,
+      onToken: (delta) => deltas.push(delta),
+    });
+    expect(deltas).toEqual([]);
+    expect(result.content).toBe("plain");
+  });
+
+  it("throws retryable ByokRequestError on streaming HTTP failures and aborts mid-stream", async () => {
+    const failFetch = (async () =>
+      new Response("busy", { status: 503 })) as unknown as typeof fetch;
+    await expect(
+      callByokChatWithUsage(BASE, "sys", "user", { fetchImpl: failFetch, onToken: () => {} })
+    ).rejects.toMatchObject({ name: "ByokRequestError", status: 503, retryable: true });
+
+    const encoder = new TextEncoder();
+    const controller = new AbortController();
+    const streamingFetch = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(streamController) {
+            streamController.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+            );
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      )) as unknown as typeof fetch;
+
+    const promise = callByokChatWithUsage(BASE, "sys", "user", {
+      fetchImpl: streamingFetch,
+      onToken: () => controller.abort(),
+      signal: controller.signal,
+    });
+    await expect(promise).rejects.toThrow(/Aborted/);
+  });
+
+  it("ignores malformed SSE chunks and yields empty response when nothing valid arrives", async () => {
+    const fetchImpl = (async () =>
+      sseResponse(["data: {not-json}\n\n", "event: ping\n\n", "data: [DONE]\n\n"])) as unknown as typeof fetch;
+    const result = await callByokChatWithUsage(BASE, "sys", "user", {
+      fetchImpl,
+      onToken: () => {},
+    });
+    expect(result.content).toBe("(empty response)");
+  });
+});
