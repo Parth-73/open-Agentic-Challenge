@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { NodeRunLog } from "../runtime/browserRunner";
 import type { AgentDagNode } from "../types/dag";
 import { formatUsd } from "../runtime/pricing";
+import { diffRuns } from "../utils/runDiff";
 
 export interface DagRunRecord {
   runId: string;
@@ -52,7 +53,19 @@ interface AirflowRunGridProps {
 export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
   const dagRuns = history.filter((r) => r.dagId === dagId).slice(0, 12);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [baselineOverride, setBaselineOverride] = useState<string | null>(null);
   const activeRun = dagRuns.find((r) => r.runId === selectedRunId) ?? dagRuns[0] ?? null;
+  const activeIndex = activeRun
+    ? dagRuns.findIndex((r) => r.runId === activeRun.runId)
+    : -1;
+  const autoBaseline = activeIndex >= 0 ? dagRuns[activeIndex + 1] ?? null : null;
+  const baselineRun =
+    baselineOverride === "none"
+      ? null
+      : baselineOverride
+        ? dagRuns.find((r) => r.runId === baselineOverride) ?? null
+        : autoBaseline;
+  const diff = activeRun && baselineRun ? diffRuns(baselineRun, activeRun) : null;
   const activeRunTokens = activeRun
     ? activeRun.logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0)
     : 0;
@@ -127,6 +140,116 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
                 {activeRunHasCost ? ` · est. ${formatUsd(activeRunCost)}` : ""}
               </span>
             </div>
+            {dagRuns.length > 1 && (
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                  <span>Diff vs baseline</span>
+                  <select
+                    aria-label="Comparison baseline run"
+                    value={baselineOverride ?? baselineRun?.runId ?? "none"}
+                    onChange={(e) => setBaselineOverride(e.target.value)}
+                    className="bg-slate-900 border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] font-mono text-slate-200"
+                  >
+                    <option value="none">None</option>
+                    {dagRuns
+                      .filter((r) => r.runId !== activeRun.runId)
+                      .map((r) => (
+                        <option key={r.runId} value={r.runId}>
+                          {r.timestamp}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {diff && (
+                  <>
+                    <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+                      {diff.summary.improved > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-lime-700 bg-lime-950/60 text-lime-300">
+                          +{diff.summary.improved} improved
+                        </span>
+                      )}
+                      {diff.summary.regressed > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-rose-700 bg-rose-950/60 text-rose-300">
+                          {diff.summary.regressed} regressed
+                        </span>
+                      )}
+                      {diff.summary.changed > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-amber-700 bg-amber-950/60 text-amber-300">
+                          {diff.summary.changed} changed
+                        </span>
+                      )}
+                      {diff.summary.added > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-cyan-700 bg-cyan-950/60 text-cyan-300">
+                          +{diff.summary.added} added
+                        </span>
+                      )}
+                      {diff.summary.removed > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-400">
+                          -{diff.summary.removed} removed
+                        </span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                        Δ {diff.summary.durationDeltaMs >= 0 ? "+" : ""}
+                        {diff.summary.durationDeltaMs}ms
+                      </span>
+                      {diff.summary.tokensDelta !== 0 && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                          Δ {diff.summary.tokensDelta > 0 ? "+" : ""}
+                          {diff.summary.tokensDelta} tok
+                        </span>
+                      )}
+                      {diff.summary.costDeltaUsd !== undefined && (
+                        <span className="px-1.5 py-0.5 rounded-sm border border-slate-700 bg-slate-900 text-slate-300">
+                          Δ {diff.summary.costDeltaUsd >= 0 ? "+" : "-"}
+                          {formatUsd(Math.abs(diff.summary.costDeltaUsd))}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                      {diff.nodes.filter((n) => n.verdict !== "same").length === 0 ? (
+                        <span className="text-slate-500">
+                          All nodes match baseline status and output.
+                        </span>
+                      ) : (
+                        diff.nodes
+                          .filter((n) => n.verdict !== "same")
+                          .map((n) => {
+                            const color =
+                              n.verdict === "improved"
+                                ? "border-lime-700 bg-lime-950/50 text-lime-300"
+                                : n.verdict === "regressed"
+                                  ? "border-rose-700 bg-rose-950/50 text-rose-300"
+                                  : n.verdict === "changed"
+                                    ? "border-amber-700 bg-amber-950/50 text-amber-300"
+                                    : "border-slate-700 bg-slate-900 text-slate-300";
+                            return (
+                              <span
+                                key={n.nodeId}
+                                title={`${n.label}: ${n.verdict}${
+                                  n.statusChange
+                                    ? ` (${n.statusChange.from} → ${n.statusChange.to})`
+                                    : ""
+                                }${
+                                  n.outputChanged ? " · output changed" : ""
+                                } · Δ ${n.durationDeltaMs ?? 0}ms`}
+                                className={`px-1.5 py-0.5 rounded-sm border ${color}`}
+                              >
+                                {n.label}: {n.verdict}
+                                {n.statusChange
+                                  ? ` (${n.statusChange.from}→${n.statusChange.to})`
+                                  : ""}
+                                {n.durationDeltaMs
+                                  ? ` · ${n.durationDeltaMs > 0 ? "+" : ""}${n.durationDeltaMs}ms`
+                                  : ""}
+                              </span>
+                            );
+                          })
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {activeRun.logs.map((log) => (
                 <div
