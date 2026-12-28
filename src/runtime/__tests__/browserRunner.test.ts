@@ -214,3 +214,123 @@ describe("browserRunner hardening", () => {
     expect(dag.edges[0]).toMatchObject({ source: "start", target: "end" });
   });
 });
+
+describe("gate and loop node semantics", () => {
+  const openaiByok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "test-model",
+  };
+
+  function response(content: string): Response {
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  function twoNodeDag(kind: "gate" | "loop", data: Record<string, unknown>) {
+    return {
+      id: "g",
+      name: "G",
+      description: "G",
+      nodes: [
+        {
+          id: "first",
+          type: kind,
+          position: { x: 0, y: 0 },
+          data: { label: "First", kind, instructions: "step", status: "idle" as const, ...data },
+        },
+        {
+          id: "second",
+          type: "output" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "Second", kind: "output" as const, instructions: "finish", status: "idle" as const },
+        },
+      ],
+      edges: [{ id: "e", source: "first", target: "second" }],
+    };
+  }
+
+  it("blocks execution at an unapproved gate and skips downstream", async () => {
+    const dag = twoNodeDag("gate", { gateApproved: false });
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return response("ok");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(calls).toBe(0);
+    expect(logs[0].status).toBe("failed");
+    expect(logs[0].output).toContain("Approval Gate");
+    expect(logs[0].output).toContain("blocked");
+    expect(logs[1].status).toBe("failed");
+    expect(logs[1].output).toContain("Skipped: upstream node");
+  });
+
+  it("treats an undefined gateApproved as blocked", async () => {
+    const dag = twoNodeDag("gate", {});
+    const fetchImpl = (async () => response("ok")) as unknown as typeof fetch;
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+    expect(logs[0].status).toBe("failed");
+  });
+
+  it("runs an approved gate and continues downstream", async () => {
+    const dag = twoNodeDag("gate", { gateApproved: true });
+    const prompts: string[] = [];
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      prompts.push(body.messages[1].content);
+      return response("verified");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(logs.map((l) => l.status)).toEqual(["success", "success"]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("first: verified");
+  });
+
+  it("repeats a loop node up to maxIterations and labels iterations", async () => {
+    const dag = twoNodeDag("loop", { maxIterations: 3 });
+    let firstNodeCalls = 0;
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.messages[0].content === "step") {
+        firstNodeCalls += 1;
+        return response(`draft-${firstNodeCalls}`);
+      }
+      return response("done");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(firstNodeCalls).toBe(3);
+    expect(logs[0].status).toBe("success");
+    expect(logs[0].output).toContain("[Iteration 1/3]");
+    expect(logs[0].output).toContain("[Iteration 3/3]");
+    expect(logs[0].output).toContain("draft-3");
+  });
+
+  it("stops loop iterations early when output stabilizes and clamps bounds", async () => {
+    const dag = twoNodeDag("loop", { maxIterations: 99 });
+    let loopCalls = 0;
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.messages[0].content === "step") {
+        loopCalls += 1;
+        return response("stable");
+      }
+      return response("done");
+    }) as unknown as typeof fetch;
+
+    const logs = await executeDagInBrowser(dag, "go", openaiByok, () => {}, { fetchImpl });
+
+    expect(loopCalls).toBe(2);
+    expect(logs[0].output).toContain("[Iteration 1/5]");
+    expect(logs[0].output).not.toContain("[Iteration 2/5]");
+  });
+});

@@ -111,6 +111,7 @@ const RAW_TEMPLATES: TemplatePreset[] = [
           kind: "gate",
           instructions:
             "Verify budget, location, and policy compatibility before confirming any reservation.",
+          gateApproved: true,
           status: "idle",
         },
       },

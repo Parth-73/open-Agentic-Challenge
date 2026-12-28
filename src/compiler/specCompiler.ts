@@ -125,6 +125,18 @@ export function validateDagSpec(dag: AgentDagSpec): SpecValidationResult {
     if (n.data.kind === "data_fetch" && !n.data.dataUrl?.trim()) {
       warnings.push(`Data Fetch node "${n.data.label}" has no dataUrl configured.`);
     }
+    if (n.data.kind === "gate" && n.data.gateApproved !== true) {
+      warnings.push(
+        `Approval Gate "${n.data.label}" is not approved yet; runs will stop at this gate until it is approved.`
+      );
+    }
+    if (
+      n.data.kind === "loop" &&
+      n.data.maxIterations !== undefined &&
+      (n.data.maxIterations < 1 || n.data.maxIterations > 5)
+    ) {
+      warnings.push(`Loop node "${n.data.label}" maxIterations is clamped to 1..5 at runtime.`);
+    }
     if (n.data.dataUrl?.trim() && !isSafeUrl(n.data.dataUrl.trim())) {
       errors.push(`Node "${n.data.label}" has an invalid dataUrl (must be http(s) or a root-relative path).`);
     }

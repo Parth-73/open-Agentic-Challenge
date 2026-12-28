@@ -162,6 +162,12 @@ export async function executeDagInBrowser(
       .filter(Boolean)
       .join("\n\n");
 
+    if (node.data.kind === "gate" && node.data.gateApproved !== true) {
+      throw new Error(
+        `Approval Gate "${node.data.label}" blocked execution. Approve the gate in the node inspector to continue.`
+      );
+    }
+
     let result = "";
 
     if (node.data.kind === "data_fetch" && node.data.dataUrl) {
@@ -208,10 +214,43 @@ export async function executeDagInBrowser(
       }
     }
 
+    const basePrompt = result
+      ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}`
+      : combinedPrompt;
+
+    if (node.data.kind === "loop") {
+      const rawIterations = node.data.maxIterations ?? 2;
+      const maxIterations = Math.min(
+        5,
+        Math.max(1, Number.isFinite(rawIterations) ? Math.round(rawIterations) : 2)
+      );
+      const iterationOutputs: string[] = [];
+      let previous = "";
+      for (let i = 1; i <= maxIterations; i++) {
+        const prompt =
+          i === 1
+            ? basePrompt
+            : `${basePrompt}\n\nPrevious iteration output:\n${previous}\n\nRefine or continue the solution.`;
+        const out = await callByokChat(
+          byok,
+          node.data.instructions ?? node.data.label,
+          prompt,
+          { signal: options.signal, timeoutMs, fetchImpl }
+        );
+        if (i > 1 && out === previous) {
+          // Stable output: no need to burn further iterations.
+          break;
+        }
+        iterationOutputs.push(`[Iteration ${i}/${maxIterations}]\n${out}`);
+        previous = out;
+      }
+      return result + iterationOutputs.join("\n\n");
+    }
+
     const llmOut = await callByokChat(
       byok,
       node.data.instructions ?? node.data.label,
-      result ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}` : combinedPrompt,
+      basePrompt,
       { signal: options.signal, timeoutMs, fetchImpl }
     );
     return result + llmOut;

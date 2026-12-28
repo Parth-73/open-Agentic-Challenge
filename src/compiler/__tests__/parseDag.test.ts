@@ -77,3 +77,21 @@ describe("parseDag", () => {
     expect(parseNetworkJson(JSON.stringify({ agents: { a: "bad" } }))).toBeNull();
   });
 });
+
+describe("parseDag gate/loop fields", () => {
+  it("preserves gateApproved and clamps maxIterations", () => {
+    const parsed = sanitizeDagSpec({
+      id: "gl",
+      nodes: [
+        { id: "g", type: "gate", position: { x: 0, y: 0 }, data: { label: "G", kind: "gate", gateApproved: false, status: "idle" } },
+        { id: "l", type: "loop", position: { x: 0, y: 0 }, data: { label: "L", kind: "loop", maxIterations: 42, status: "idle" } },
+        { id: "bad", type: "loop", position: { x: 0, y: 0 }, data: { label: "B", kind: "loop", maxIterations: "many", status: "idle" } },
+      ],
+      edges: [],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed!.nodes[0].data.gateApproved).toBe(false);
+    expect(parsed!.nodes[1].data.maxIterations).toBe(5);
+    expect(parsed!.nodes[2].data.maxIterations).toBeUndefined();
+  });
+});

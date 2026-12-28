@@ -15,6 +15,10 @@ export interface AgentDagNodeData {
   instructions?: string;
   peerManifestUrl?: string;
   dataUrl?: string;
+  /** Gate nodes only pass downstream execution when explicitly approved. */
+  gateApproved?: boolean;
+  /** Loop nodes repeat their step up to this many times (clamped 1..5). */
+  maxIterations?: number;
   status: NodeRunStatus;
   lastOutput?: string;
 }

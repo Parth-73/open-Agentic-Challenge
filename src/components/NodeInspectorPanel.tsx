@@ -130,6 +130,50 @@ export function NodeInspectorPanel({
         </div>
       )}
 
+      {node.data.kind === "gate" && (
+        <div className="space-y-1.5 rounded-sm border-2 border-rose-500/40 bg-rose-950/20 p-2.5">
+          <label className="flex items-start gap-2 text-zinc-200 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-rose-400"
+              checked={node.data.gateApproved === true}
+              onChange={(e) => updateData({ gateApproved: e.target.checked })}
+            />
+            <span>
+              <span className="font-semibold">Approved</span>
+              <span className="block text-[11px] text-zinc-400">
+                When unchecked, execution stops at this gate and downstream nodes are skipped.
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
+
+      {node.data.kind === "loop" && (
+        <div>
+          <label className="block text-zinc-300 font-medium mb-1">
+            Max Iterations (1–5)
+          </label>
+          <Input
+            type="number"
+            min={1}
+            max={5}
+            value={node.data.maxIterations ?? 2}
+            onChange={(e) => {
+              const parsed = Number.parseInt(e.target.value, 10);
+              updateData({
+                maxIterations: Number.isFinite(parsed)
+                  ? Math.min(5, Math.max(1, parsed))
+                  : 2,
+              });
+            }}
+          />
+          <p className="text-[11px] text-zinc-400 mt-1">
+            Repeats this step with feedback from the previous iteration; stops early when output stabilizes.
+          </p>
+        </div>
+      )}
+
       {node.data.lastOutput && (
         <div>
           <label className="block text-zinc-300 font-medium mb-1">Last Output</label>

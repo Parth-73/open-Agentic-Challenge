@@ -131,3 +131,32 @@ describe("specCompiler validation edge cases", () => {
     expect(result.warnings.some((w) => w.includes("Duplicate edge"))).toBe(true);
   });
 });
+
+describe("specCompiler gate/loop validation", () => {
+  it("warns for unapproved gates and out-of-range loop iterations", () => {
+    const dag = {
+      id: "gl",
+      name: "GL",
+      description: "GL",
+      nodes: [
+        {
+          id: "g",
+          type: "gate" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "Gate", kind: "gate" as const, instructions: "check", status: "idle" as const, gateApproved: false },
+        },
+        {
+          id: "l",
+          type: "loop" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "Loop", kind: "loop" as const, instructions: "iterate", status: "idle" as const, maxIterations: 99 },
+        },
+      ],
+      edges: [],
+    };
+    const result = validateDagSpec(dag);
+    expect(result.valid).toBe(true);
+    expect(result.warnings.some((w) => w.includes("not approved"))).toBe(true);
+    expect(result.warnings.some((w) => w.includes("clamped"))).toBe(true);
+  });
+});

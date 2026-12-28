@@ -71,6 +71,11 @@ function sanitizeNode(raw: unknown): AgentDagNode | null {
       peerManifestUrl:
         typeof data.peerManifestUrl === "string" ? data.peerManifestUrl : undefined,
       dataUrl: typeof data.dataUrl === "string" ? data.dataUrl : undefined,
+      gateApproved: typeof data.gateApproved === "boolean" ? data.gateApproved : undefined,
+      maxIterations:
+        typeof data.maxIterations === "number" && Number.isFinite(data.maxIterations)
+          ? Math.min(5, Math.max(1, Math.round(data.maxIterations)))
+          : undefined,
       lastOutput: typeof data.lastOutput === "string" ? data.lastOutput : undefined,
     },
   };
