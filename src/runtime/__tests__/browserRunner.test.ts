@@ -553,3 +553,116 @@ describe("browserRunner cost estimation", () => {
     expect(logs[0].costUsd).toBeCloseTo(0.00045, 10);
   });
 });
+
+describe("browserRunner auxiliary fetch retries and peer normalization", () => {
+  const byok: ByokConfig = {
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.test/v1",
+    model: "m",
+  };
+
+  it("retries transient data_fetch failures before feeding payload to the LLM", async () => {
+    let dataCalls = 0;
+    const prompts: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://api.example.test/prices.json") {
+        dataCalls += 1;
+        if (dataCalls === 1) return new Response("busy", { status: 503 });
+        return new Response("PRICE=42", { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body));
+      prompts.push(body.messages[1].content);
+      return new Response(JSON.stringify({ choices: [{ message: { content: "analyzed" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const dag = {
+      id: "df",
+      name: "DF",
+      description: "DF",
+      edges: [],
+      nodes: [
+        {
+          id: "fetch",
+          type: "data_fetch" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Fetch",
+            kind: "data_fetch" as const,
+            instructions: "Normalize",
+            dataUrl: "https://api.example.test/prices.json",
+            retries: 1,
+            status: "idle" as const,
+          },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, {
+      fetchImpl,
+      retryDelayMs: 0,
+    });
+    expect(dataCalls).toBe(2);
+    expect(logs[0].status).toBe("success");
+    expect(prompts[0]).toContain("PRICE=42");
+    expect(logs[0].output).toContain("[Live Data from https://api.example.test/prices.json]");
+  });
+
+  it("normalizes peer manifests, lists network ids, and retries 5xx responses", async () => {
+    let peerCalls = 0;
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://peer.test/agent-manifest.json") {
+        peerCalls += 1;
+        if (peerCalls === 1) return new Response("down", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            site_name: "Peer Site",
+            networks: [
+              { id: "net_one", network_file: "/net_one.json" },
+              { id: "broken" },
+              "garbage",
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[1].content).toContain("Discovered peer site \"Peer Site\" (1 network(s): net_one).");
+      return new Response(JSON.stringify({ choices: [{ message: { content: "done" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const dag = {
+      id: "p",
+      name: "P",
+      description: "P",
+      edges: [],
+      nodes: [
+        {
+          id: "peer",
+          type: "peer_agentic_site" as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Peer",
+            kind: "peer_agentic_site" as const,
+            instructions: "Query peer",
+            peerManifestUrl: "https://peer.test/agent-manifest.json",
+            retries: 1,
+            status: "idle" as const,
+          },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, {
+      fetchImpl,
+      retryDelayMs: 0,
+    });
+    expect(peerCalls).toBe(2);
+    expect(logs[0].status).toBe("success");
+    expect(logs[0].output).toContain("Discovered peer site \"Peer Site\"");
+  });
+});

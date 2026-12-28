@@ -8,6 +8,7 @@ import {
 import { DEFAULT_FETCH_TIMEOUT_MS, RequestTimeoutError, fetchWithTimeout } from "./fetchTimeout";
 import { layoutDagNodes } from "../utils/layoutDag";
 import { estimateUsageCost } from "./pricing";
+import { normalizeManifest } from "./networkRuntime";
 
 export interface NodeRunLog {
   nodeId: string;
@@ -230,17 +231,48 @@ export async function executeDagInBrowser(
       );
     }
 
+    const rawAuxRetries = node.data.retries ?? 0;
+    const maxAuxRetries = Math.min(
+      3,
+      Math.max(0, Number.isFinite(rawAuxRetries) ? Math.floor(rawAuxRetries) : 0)
+    );
+    const auxRetryDelay = options.retryDelayMs ?? 250;
+    const fetchAuxWithRetry = async (url: string): Promise<Response> => {
+      let attempt = 0;
+      for (;;) {
+        attempt += 1;
+        try {
+          const res = await fetchWithTimeout(fetchImpl, url, {}, timeoutMs, options.signal);
+          if (
+            (res.status === 429 || res.status >= 500) &&
+            attempt <= maxAuxRetries &&
+            !options.signal?.aborted
+          ) {
+            await waitWithAbort(auxRetryDelay * attempt, options.signal);
+            if (options.signal?.aborted) return res;
+            continue;
+          }
+          return res;
+        } catch (err) {
+          if (
+            attempt <= maxAuxRetries &&
+            isRetryableNodeError(err) &&
+            !options.signal?.aborted
+          ) {
+            await waitWithAbort(auxRetryDelay * attempt, options.signal);
+            if (options.signal?.aborted) throw err;
+            continue;
+          }
+          throw err;
+        }
+      }
+    };
+
     let result = "";
 
     if (node.data.kind === "data_fetch" && node.data.dataUrl) {
       try {
-        const dataRes = await fetchWithTimeout(
-          fetchImpl,
-          node.data.dataUrl,
-          {},
-          timeoutMs,
-          options.signal
-        );
+        const dataRes = await fetchAuxWithRetry(node.data.dataUrl);
         if (dataRes.ok) {
           const rawText = await dataRes.text();
           result += `[Live Data from ${node.data.dataUrl}]:\n${rawText.slice(0, 1500)}\n\n`;
@@ -255,19 +287,13 @@ export async function executeDagInBrowser(
 
     if (node.data.kind === "peer_agentic_site" && node.data.peerManifestUrl) {
       try {
-        const res = await fetchWithTimeout(
-          fetchImpl,
-          node.data.peerManifestUrl,
-          {},
-          timeoutMs,
-          options.signal
-        );
+        const res = await fetchAuxWithRetry(node.data.peerManifestUrl);
         if (res.ok) {
-          const manifest = (await res.json()) as {
-            site_name?: string;
-            networks?: unknown[];
-          };
-          result += `Discovered peer site "${manifest.site_name ?? "unknown"}" (${(manifest.networks ?? []).length} network(s)). `;
+          const manifest = normalizeManifest(await res.json());
+          const networkIds = (manifest.networks ?? []).map((n) => n.id);
+          result += `Discovered peer site "${manifest.site_name ?? "unknown"}" (${networkIds.length} network(s)${
+            networkIds.length > 0 ? `: ${networkIds.join(", ")}` : ""
+          }). `;
         } else {
           result += `[Peer manifest HTTP ${res.status} for ${node.data.peerManifestUrl}] `;
         }
