@@ -11,7 +11,7 @@ import {
 } from "@xyflow/react";
 import { DAG_TEMPLATES, type TemplatePreset } from "../data/templates";
 import { compileDagToAgenticSpec, validateDagSpec } from "../compiler/specCompiler";
-import { parseNetworkJson, parsePersistedDag } from "../compiler/parseDag";
+import { parseNetworkJson } from "../compiler/parseDag";
 import { dagHistoryReducer } from "../state/dagHistory";
 import { loadRunHistory, saveRunRecord, type DagRunRecord } from "../components/AirflowRunGrid";
 import { loadByokConfig, saveByokConfig, type ByokConfig } from "../runtime/byok";
@@ -24,31 +24,36 @@ import type { AgentDagNode, AgentDagSpec, AgentNodeKind, NodeRunStatus } from ".
 import { layoutDagNodes } from "../utils/layoutDag";
 import { buildStandaloneHtml } from "../utils/exportStandaloneHtml";
 import { makeUniqueId } from "../utils/ids";
+import {
+  loadWorkspace,
+  saveWorkspace,
+  type LayoutDir,
+} from "../utils/workspaceStorage";
 import { canConnectDag } from "../utils/dagEdges";
 
-const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
 const WATCH_INTERVAL_MS = 30_000;
 
-function loadInitialDag(): AgentDagSpec {
-  try {
-    const parsed = parsePersistedDag(localStorage.getItem(WORKSPACE_STORAGE_KEY));
-    if (parsed) return parsed;
-  } catch {
-    // Ignore unavailable storage (private mode / SSR)
-  }
-  return DAG_TEMPLATES[0];
+function loadInitialWorkspace(): { dag: AgentDagSpec; layoutDir: LayoutDir; runInput: string } {
+  const storage = typeof localStorage !== "undefined" ? localStorage : undefined;
+  const loaded = loadWorkspace(storage);
+  return {
+    dag: loaded.dag ?? DAG_TEMPLATES[0],
+    layoutDir: loaded.layoutDir,
+    runInput: loaded.runInput ?? DAG_TEMPLATES[0].sampleInput,
+  };
 }
 
 export function useDagWorkspace() {
+  const [initialWorkspace] = useState(loadInitialWorkspace);
   const [history, dispatch] = useReducer(dagHistoryReducer, undefined, () => ({
-    present: loadInitialDag(),
+    present: initialWorkspace.dag,
     past: [],
     future: [],
   }));
   const activeDag = history.present;
-  const [dagKey, setDagKey] = useState(() => activeDag.id);
-  const [layoutDir, setLayoutDir] = useState<"LR" | "TB">("LR");
-  const [runInput, setRunInput] = useState(DAG_TEMPLATES[0].sampleInput);
+  const [dagKey, setDagKey] = useState(() => initialWorkspace.dag.id);
+  const [layoutDir, setLayoutDir] = useState<LayoutDir>(initialWorkspace.layoutDir);
+  const [runInput, setRunInput] = useState(initialWorkspace.runInput);
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig());
   const [isRunning, setIsRunning] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -61,12 +66,9 @@ export function useDagWorkspace() {
   const runAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(activeDag));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [activeDag]);
+    const storage = typeof localStorage !== "undefined" ? localStorage : undefined;
+    saveWorkspace(storage, activeDag, layoutDir, runInput);
+  }, [activeDag, layoutDir, runInput]);
 
   const commitDag = useCallback((updater: (prev: AgentDagSpec) => AgentDagSpec) => {
     dispatch({ type: "commit", updater });
