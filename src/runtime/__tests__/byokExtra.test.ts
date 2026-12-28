@@ -71,3 +71,74 @@ describe("byok hardening", () => {
     ).rejects.toThrow(/timed out/);
   });
 });
+
+describe("byok key persistence modes", () => {
+  function createStorage(): Storage {
+    const store = new Map<string, string>();
+    return {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key) => store.get(key) ?? null,
+      key: (index) => [...store.keys()][index] ?? null,
+      removeItem: (key) => void store.delete(key),
+      setItem: (key, value) => void store.set(key, value),
+    };
+  }
+
+  it("persists key to localStorage when rememberKey is true (or omitted)", async () => {
+    const { loadByokConfig, saveByokConfig } = await import("../byok");
+    const local = createStorage();
+    const session = createStorage();
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+
+    expect(saveByokConfig({ ...BASE, apiKey: "sk-remember", rememberKey: true })).toBe(true);
+    expect(local.getItem("open_agentic_dag_byok_v1")).toContain("sk-remember");
+    expect(session.getItem("open_agentic_dag_byok_session_key_v1")).toBeNull();
+    expect(loadByokConfig().apiKey).toBe("sk-remember");
+    vi.unstubAllGlobals();
+  });
+
+  it("stores key only in sessionStorage when rememberKey is false", async () => {
+    const { loadByokConfig, saveByokConfig } = await import("../byok");
+    const local = createStorage();
+    const session = createStorage();
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+
+    saveByokConfig({ ...BASE, apiKey: "sk-tabonly", rememberKey: false });
+    expect(local.getItem("open_agentic_dag_byok_v1")).not.toContain("sk-tabonly");
+    expect(session.getItem("open_agentic_dag_byok_session_key_v1")).toBe("sk-tabonly");
+    const loaded = loadByokConfig();
+    expect(loaded.apiKey).toBe("sk-tabonly");
+    expect(loaded.rememberKey).toBe(false);
+    expect(loaded.baseUrl).toBe(BASE.baseUrl);
+
+    // Switching back to remember=true clears the session copy
+    saveByokConfig({ ...BASE, apiKey: "sk-remember", rememberKey: true });
+    expect(session.getItem("open_agentic_dag_byok_session_key_v1")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("returns empty key when tab-only storage is unavailable", async () => {
+    const { loadByokConfig, saveByokConfig } = await import("../byok");
+    const local = createStorage();
+    const session = createStorage();
+    const originalSet = session.setItem;
+    session.setItem = () => {
+      throw new Error("blocked");
+    };
+    session.getItem = () => {
+      throw new Error("blocked");
+    };
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+
+    expect(saveByokConfig({ ...BASE, apiKey: "sk-tabonly", rememberKey: false })).toBe(true);
+    expect(loadByokConfig().apiKey).toBe("");
+    session.setItem = originalSet;
+    vi.unstubAllGlobals();
+  });
+});

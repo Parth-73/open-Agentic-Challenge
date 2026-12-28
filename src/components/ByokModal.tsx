@@ -121,6 +121,18 @@ export function ByokModal({ config, onSave, onClose }: ByokModalProps) {
                   placeholder={draft.provider === "nvidia" ? "nvapi-..." : "sk-..."}
                   className="font-mono"
                 />
+                <label className="flex items-start gap-2 mt-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-lime-400"
+                    checked={draft.rememberKey !== false}
+                    onChange={(e) => setDraft({ ...draft, rememberKey: e.target.checked })}
+                  />
+                  <span>
+                    Remember key in this browser (localStorage). Uncheck to keep it for this tab
+                    only (sessionStorage, cleared when the tab closes).
+                  </span>
+                </label>
               </div>
             </>
           )}

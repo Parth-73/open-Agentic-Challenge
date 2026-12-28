@@ -7,9 +7,12 @@ export interface ByokConfig {
   apiKey: string;
   baseUrl: string;
   model: string;
+  /** When false, the API key is kept in sessionStorage (cleared when the tab closes). Defaults to true. */
+  rememberKey?: boolean;
 }
 
 const STORAGE_KEY = "open_agentic_dag_byok_v1";
+const SESSION_KEY_STORAGE = "open_agentic_dag_byok_session_key_v1";
 
 export const PROVIDER_DEFAULTS: Record<ByokProvider, { baseUrl: string; model: string; label: string }> = {
   demo: {
@@ -54,6 +57,7 @@ export function defaultByokConfig(): ByokConfig {
     apiKey: "",
     baseUrl: PROVIDER_DEFAULTS.demo.baseUrl,
     model: PROVIDER_DEFAULTS.demo.model,
+    rememberKey: true,
   };
 }
 
@@ -76,6 +80,7 @@ export function parseByokConfig(raw: string | null): ByokConfig {
         typeof parsed.model === "string" && parsed.model.trim()
           ? parsed.model.trim()
           : defaults.model,
+      rememberKey: parsed.rememberKey !== false,
     };
   } catch {
     return defaultByokConfig();
@@ -84,19 +89,41 @@ export function parseByokConfig(raw: string | null): ByokConfig {
 
 export function loadByokConfig(): ByokConfig {
   try {
-    return parseByokConfig(localStorage.getItem(STORAGE_KEY));
+    const config = parseByokConfig(localStorage.getItem(STORAGE_KEY));
+    if (config.rememberKey === false) {
+      try {
+        const sessionKey = sessionStorage.getItem(SESSION_KEY_STORAGE);
+        if (sessionKey) return { ...config, apiKey: sessionKey };
+      } catch {
+        // sessionStorage unavailable; keep empty key
+      }
+    }
+    return config;
   } catch {
     return defaultByokConfig();
   }
 }
 
 export function saveByokConfig(config: ByokConfig): boolean {
+  const remember = config.rememberKey !== false;
+  const persisted: ByokConfig = remember ? config : { ...config, apiKey: "" };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    return true;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
   } catch {
     return false;
   }
+  try {
+    if (remember) {
+      sessionStorage.removeItem(SESSION_KEY_STORAGE);
+    } else if (config.apiKey) {
+      sessionStorage.setItem(SESSION_KEY_STORAGE, config.apiKey);
+    } else {
+      sessionStorage.removeItem(SESSION_KEY_STORAGE);
+    }
+  } catch {
+    // sessionStorage unavailable; the key simply won't persist across reloads
+  }
+  return true;
 }
 
 export function resolveChatEndpoint(config: ByokConfig): string {
