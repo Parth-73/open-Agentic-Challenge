@@ -1,58 +1,46 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { NodeRunLog } from "../runtime/browserRunner";
 import type { AgentDagNode } from "../types/dag";
 import { formatUsd } from "../runtime/pricing";
 import { diffRuns } from "../utils/runDiff";
 import { computeRunAnalytics } from "../utils/runAnalytics";
+import { Button } from "./ui/button";
+import { buildRunHistoryBundle } from "../utils/runHistoryBundle";
 
-export interface DagRunRecord {
-  runId: string;
-  dagId: string;
-  timestamp: string;
-  totalMs: number;
-  logs: NodeRunLog[];
-}
+import {
+  loadRunHistory,
+  saveRunRecord,
+  type DagRunRecord,
+} from "../utils/runHistory";
 
-const HISTORY_KEY = "open_agentic_dag_run_history_v1";
-
-export function loadRunHistory(): DagRunRecord[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (entry): entry is DagRunRecord =>
-        typeof entry === "object" &&
-        entry !== null &&
-        typeof (entry as DagRunRecord).runId === "string" &&
-        typeof (entry as DagRunRecord).dagId === "string" &&
-        Array.isArray((entry as DagRunRecord).logs)
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function saveRunRecord(record: DagRunRecord): DagRunRecord[] {
-  const prev = loadRunHistory();
-  const next = [record, ...prev].slice(0, 20);
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota / private-mode errors; keep in-memory history.
-  }
-  return next;
-}
+export { loadRunHistory, saveRunRecord, type DagRunRecord };
 
 interface AirflowRunGridProps {
   dagId: string;
   nodes: AgentDagNode[];
   history: DagRunRecord[];
+  onExportHistory?: (filename: string, payload: unknown) => void;
+  onImportHistory?: (jsonText: string) => {
+    ok: boolean;
+    added?: number;
+    skipped?: number;
+    error?: string;
+  };
 }
 
-export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
+export function AirflowRunGrid({
+  dagId,
+  nodes,
+  history,
+  onExportHistory,
+  onImportHistory,
+}: AirflowRunGridProps) {
   const dagRuns = history.filter((r) => r.dagId === dagId).slice(0, 12);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importNotice, setImportNotice] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [baselineOverride, setBaselineOverride] = useState<string | null>(null);
   const activeRun = dagRuns.find((r) => r.runId === selectedRunId) ?? dagRuns[0] ?? null;
@@ -77,15 +65,6 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
   const activeRunCost = activeRun
     ? activeRun.logs.reduce((sum, l) => sum + (l.costUsd ?? 0), 0)
     : 0;
-
-  if (dagRuns.length === 0) {
-    return (
-      <p className="text-slate-500">
-        No recorded runs for this DAG yet. Click &ldquo;Run in Browser&rdquo; to populate the
-        Airflow grid.
-      </p>
-    );
-  }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -139,6 +118,98 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
         )}
       </div>
 
+      {(onExportHistory || onImportHistory) && (
+        <div className="lg:col-span-12 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-1.5">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500">
+            <span>Portable run history (JSON bundle)</span>
+            {importNotice && (
+              <span
+                role="status"
+                className={importNotice.ok ? "text-lime-300" : "text-rose-300"}
+              >
+                {importNotice.text}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onImportHistory && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result !== "string") {
+                        setImportNotice({ ok: false, text: "Import failed: file could not be read." });
+                        return;
+                      }
+                      const result = onImportHistory(reader.result);
+                      if (result.ok) {
+                        setImportNotice({
+                          ok: true,
+                          text: `Imported ${result.added ?? 0} new run(s)${
+                            result.skipped ? `, skipped ${result.skipped}` : ""
+                          }.`,
+                        });
+                      } else {
+                        setImportNotice({
+                          ok: false,
+                          text: result.error ?? "Import failed.",
+                        });
+                      }
+                      if (fileInputRef.current) fileInputRef.current.value = "";
+                    };
+                    reader.onerror = () => {
+                      setImportNotice({
+                        ok: false,
+                        text: `Import failed: could not read "${file.name}".`,
+                      });
+                    };
+                    reader.readAsText(file);
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="font-mono text-[10px]"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Import Runs .json
+                </Button>
+              </>
+            )}
+            {onExportHistory && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="font-mono text-[10px]"
+                disabled={dagRuns.length === 0}
+                onClick={() =>
+                  onExportHistory(
+                    `${dagId}.run-history.json`,
+                    buildRunHistoryBundle(dagRuns)
+                  )
+                }
+              >
+                Export Runs .json
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {dagRuns.length === 0 ? (
+        <p className="lg:col-span-12 text-slate-500">
+          No recorded runs for this DAG yet. Click &ldquo;Run in Browser&rdquo; to populate the
+          Airflow grid, or import a run-history bundle above.
+        </p>
+      ) : (
+        <>
       <div className="lg:col-span-5 overflow-x-auto">
         <div className="text-[11px] text-slate-400 mb-2">
           Recent Runs (click a column to inspect)
@@ -329,6 +400,8 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
           </>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

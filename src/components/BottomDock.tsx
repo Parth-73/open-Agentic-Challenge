@@ -29,6 +29,12 @@ interface BottomDockProps {
   onDownloadJson: (filename: string, payload: unknown) => void;
   onDownloadText: (filename: string, content: string, mime: string) => void;
   onDownloadHtml: () => void;
+  onImportRunHistory: (jsonText: string) => {
+    ok: boolean;
+    added?: number;
+    skipped?: number;
+    error?: string;
+  };
 }
 
 export function BottomDock({
@@ -47,6 +53,7 @@ export function BottomDock({
   onDownloadJson,
   onDownloadText,
   onDownloadHtml,
+  onImportRunHistory,
 }: BottomDockProps) {
   const [heightPx, setHeightPx] = useState(224);
   const dragStartY = useRef<number | null>(null);
@@ -185,7 +192,13 @@ export function BottomDock({
             <CausalSummaryView logs={logs} isRunning={isRunning} />
           </div>
         ) : activeTab === "grid" ? (
-          <AirflowRunGrid dagId={dagId} nodes={nodes} history={runHistory} />
+          <AirflowRunGrid
+            dagId={dagId}
+            nodes={nodes}
+            history={runHistory}
+            onExportHistory={onDownloadJson}
+            onImportHistory={onImportRunHistory}
+          />
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

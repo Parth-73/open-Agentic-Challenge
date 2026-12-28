@@ -87,6 +87,7 @@ export default function App() {
             onDownloadJson={ws.downloadJson}
             onDownloadText={ws.downloadText}
             onDownloadHtml={ws.handleDownloadHtml}
+            onImportRunHistory={ws.handleImportRunHistory}
           />
         </section>
       </div>

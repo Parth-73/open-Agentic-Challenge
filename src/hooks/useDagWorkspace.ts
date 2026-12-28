@@ -13,7 +13,13 @@ import { DAG_TEMPLATES, type TemplatePreset } from "../data/templates";
 import { compileDagToAgenticSpec, validateDagSpec } from "../compiler/specCompiler";
 import { parseNetworkJson } from "../compiler/parseDag";
 import { dagHistoryReducer } from "../state/dagHistory";
-import { loadRunHistory, saveRunRecord, type DagRunRecord } from "../components/AirflowRunGrid";
+import {
+  loadRunHistory,
+  persistRunHistory,
+  saveRunRecord,
+  type DagRunRecord,
+} from "../utils/runHistory";
+import { importRunHistoryInto } from "../utils/runHistoryBundle";
 import { loadByokConfig, saveByokConfig, type ByokConfig } from "../runtime/byok";
 import {
   executeDagInBrowser,
@@ -492,6 +498,19 @@ export function useDagWorkspace() {
     }
   }, [activeDag, layoutDir, runInput]);
 
+  const handleImportRunHistory = useCallback(
+    (
+      jsonText: string
+    ): { ok: boolean; added?: number; skipped?: number; error?: string } => {
+      const result = importRunHistoryInto(runHistory, jsonText);
+      if (!result.ok) return result;
+      persistRunHistory(result.runs);
+      setRunHistory(result.runs);
+      return { ok: true, added: result.added, skipped: result.skipped };
+    },
+    [runHistory]
+  );
+
   const updateByok = (next: ByokConfig) => {
     setByok(next);
     saveByokConfig(next);
@@ -543,6 +562,7 @@ export function useDagWorkspace() {
     downloadJson,
     downloadText,
     handleDownloadHtml,
+    handleImportRunHistory,
     handleShare,
     updateNode: (updated: AgentDagNode) =>
       commitDag((prev) => ({
