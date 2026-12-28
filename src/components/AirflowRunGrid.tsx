@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { NodeRunLog } from "../runtime/browserRunner";
 import type { AgentDagNode } from "../types/dag";
+import { formatUsd } from "../runtime/pricing";
 
 export interface DagRunRecord {
   runId: string;
@@ -52,6 +53,15 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
   const dagRuns = history.filter((r) => r.dagId === dagId).slice(0, 12);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const activeRun = dagRuns.find((r) => r.runId === selectedRunId) ?? dagRuns[0] ?? null;
+  const activeRunTokens = activeRun
+    ? activeRun.logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0)
+    : 0;
+  const activeRunHasCost = activeRun
+    ? activeRun.logs.some((l) => l.costUsd !== undefined)
+    : false;
+  const activeRunCost = activeRun
+    ? activeRun.logs.reduce((sum, l) => sum + (l.costUsd ?? 0), 0)
+    : 0;
 
   if (dagRuns.length === 0) {
     return (
@@ -91,7 +101,9 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
                       onClick={() => setSelectedRunId(run.runId)}
                       title={`${run.timestamp} · ${log?.status ?? "skipped"} (${log?.durationMs ?? 0}ms${
                         log?.attempts && log.attempts > 1 ? `, ${log.attempts} attempts` : ""
-                      }${log?.tokens !== undefined ? `, ${log.tokens} tokens` : ""})`}
+                      }${log?.tokens !== undefined ? `, ${log.tokens} tokens` : ""}${
+                        log?.costUsd !== undefined ? `, est. ${formatUsd(log.costUsd)}` : ""
+                      })`}
                       className={`w-3.5 h-3.5 rounded-sm ${color} ${
                         isSelected ? "ring-2 ring-indigo-400" : "opacity-85 hover:opacity-100"
                       }`}
@@ -111,10 +123,8 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
               <span>Run: {activeRun.timestamp}</span>
               <span>
                 Total: {activeRun.totalMs}ms
-                {(() => {
-                  const runTokens = activeRun.logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0);
-                  return runTokens > 0 ? ` · ${runTokens} tokens` : "";
-                })()}
+                {activeRunTokens > 0 ? ` · ${activeRunTokens} tokens` : ""}
+                {activeRunHasCost ? ` · est. ${formatUsd(activeRunCost)}` : ""}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -132,6 +142,7 @@ export function AirflowRunGrid({ dagId, nodes, history }: AirflowRunGridProps) {
                     >
                       {log.durationMs}ms
                       {log.tokens !== undefined ? ` · ${log.tokens} tok` : ""}
+                      {log.costUsd !== undefined ? ` · ${formatUsd(log.costUsd)}` : ""}
                     </span>
                   </div>
                   <p className="text-slate-400 mt-1 line-clamp-3 whitespace-pre-wrap">

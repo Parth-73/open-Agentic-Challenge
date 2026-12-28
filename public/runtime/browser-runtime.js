@@ -55,6 +55,44 @@
     return `${cleanBase}/chat/completions`;
   }
 
+  // src/runtime/pricing.ts
+  var PRICING_RULES = [
+    { pattern: "gpt-4o-mini", price: { inputPerMillion: 0.15, outputPerMillion: 0.6 } },
+    { pattern: "gpt-4o", price: { inputPerMillion: 2.5, outputPerMillion: 10 } },
+    { pattern: "gpt-4.1-mini", price: { inputPerMillion: 0.4, outputPerMillion: 1.6 } },
+    { pattern: "gpt-4.1-nano", price: { inputPerMillion: 0.1, outputPerMillion: 0.4 } },
+    { pattern: "gpt-4.1", price: { inputPerMillion: 2, outputPerMillion: 8 } },
+    { pattern: "o4-mini", price: { inputPerMillion: 1.1, outputPerMillion: 4.4 } },
+    { pattern: "o3-mini", price: { inputPerMillion: 1.1, outputPerMillion: 4.4 } },
+    { pattern: "llama-3.1-8b-instruct:free", price: { inputPerMillion: 0, outputPerMillion: 0 } },
+    { pattern: "llama-3.1-70b-instruct", price: { inputPerMillion: 0.6, outputPerMillion: 0.6 } },
+    { pattern: "llama3.2", price: { inputPerMillion: 0, outputPerMillion: 0 } },
+    { pattern: "local-simulator", price: { inputPerMillion: 0, outputPerMillion: 0 } }
+  ];
+  function findModelPrice(model) {
+    if (!model) return void 0;
+    const normalized = model.trim().toLowerCase();
+    if (!normalized) return void 0;
+    if (normalized.endsWith(":free")) return { inputPerMillion: 0, outputPerMillion: 0 };
+    const rules = [...PRICING_RULES].sort((a, b) => b.pattern.length - a.pattern.length);
+    for (const rule of rules) {
+      if (normalized.includes(rule.pattern)) return rule.price;
+    }
+    return void 0;
+  }
+  function estimateUsageCost(model, usage) {
+    const price = findModelPrice(model);
+    if (!price || !usage) return void 0;
+    const hasSplit = usage.promptTokens !== void 0 || usage.completionTokens !== void 0;
+    if (hasSplit) {
+      const prompt = usage.promptTokens ?? 0;
+      const completion = usage.completionTokens ?? 0;
+      return prompt / 1e6 * price.inputPerMillion + completion / 1e6 * price.outputPerMillion;
+    }
+    if (usage.totalTokens === void 0) return void 0;
+    return usage.totalTokens / 1e6 * price.inputPerMillion;
+  }
+
   // src/runtime/networkRuntime.ts
   function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -199,11 +237,15 @@
     const record = raw;
     const num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : void 0;
     const explicitTotal = num(record.total_tokens);
-    if (explicitTotal !== void 0) return explicitTotal;
     const prompt = num(record.prompt_tokens);
     const completion = num(record.completion_tokens);
-    if (prompt === void 0 && completion === void 0) return void 0;
-    return (prompt ?? 0) + (completion ?? 0);
+    const computedTotal = explicitTotal ?? (prompt !== void 0 || completion !== void 0 ? (prompt ?? 0) + (completion ?? 0) : void 0);
+    if (computedTotal === void 0) return void 0;
+    return {
+      totalTokens: computedTotal,
+      ...prompt !== void 0 ? { promptTokens: prompt } : {},
+      ...completion !== void 0 ? { completionTokens: completion } : {}
+    };
   }
   async function runAgentNetwork(manifestUrl, inputPrompt, byokConfig = { provider: "demo" }, networkId = null, options = {}) {
     const fetchImpl = options.fetchImpl ?? fetch;
@@ -230,6 +272,8 @@
     const outputs = /* @__PURE__ */ new Map();
     const trace = [];
     let totalTokens = 0;
+    let totalCostUsd = 0;
+    let hasCostEstimate = false;
     let context = String(inputPrompt ?? "");
     for (const agentId of orderedIds) {
       const agent = agents[agentId];
@@ -345,10 +389,14 @@ ${fetchedPayload}` : promptText;
           );
         }
         const llmJson = await llmRes.json();
-        const tokens = parseNetworkUsage(llmJson.usage);
+        const usage = parseNetworkUsage(llmJson.usage);
         return {
           text: llmJson.choices?.[0]?.message?.content?.trim() ?? "",
-          ...tokens !== void 0 ? { tokens } : {}
+          ...usage !== void 0 ? {
+            tokens: usage.totalTokens,
+            ...usage.promptTokens !== void 0 ? { promptTokens: usage.promptTokens } : {},
+            ...usage.completionTokens !== void 0 ? { completionTokens: usage.completionTokens } : {}
+          } : {}
         };
       };
       const produceWithRetries = async (promptText) => {
@@ -368,6 +416,8 @@ ${fetchedPayload}` : promptText;
       };
       let output = prefix;
       let agentTokens = 0;
+      let agentPromptTokens = 0;
+      let agentCompletionTokens = 0;
       if (agent.kind === "loop") {
         const rawIterations = agent.max_iterations ?? 2;
         const maxIterations = Math.min(
@@ -385,6 +435,8 @@ ${previous}
 Refine or continue the solution.`;
           const out = await produceWithRetries(prompt);
           agentTokens += out.tokens ?? 0;
+          agentPromptTokens += out.promptTokens ?? 0;
+          agentCompletionTokens += out.completionTokens ?? 0;
           if (i > 1 && out.text === previous) break;
           parts.push(`[Iteration ${i}/${maxIterations}]
 ${out.text}`);
@@ -394,7 +446,18 @@ ${out.text}`);
       } else {
         const out = await produceWithRetries(userContent);
         agentTokens += out.tokens ?? 0;
+        agentPromptTokens += out.promptTokens ?? 0;
+        agentCompletionTokens += out.completionTokens ?? 0;
         output += out.text;
+      }
+      const agentCostUsd = estimateUsageCost(byokConfig?.model, {
+        promptTokens: agentPromptTokens || void 0,
+        completionTokens: agentCompletionTokens || void 0,
+        totalTokens: agentTokens || void 0
+      });
+      if (agentCostUsd !== void 0) {
+        hasCostEstimate = true;
+        totalCostUsd += agentCostUsd;
       }
       totalTokens += agentTokens;
       outputs.set(agentId, output);
@@ -403,7 +466,10 @@ ${out.text}`);
         kind: agent.kind,
         output,
         durationMs: Date.now() - started,
-        ...agentTokens > 0 ? { tokens: agentTokens } : {}
+        ...agentTokens > 0 ? { tokens: agentTokens } : {},
+        ...agentPromptTokens > 0 ? { promptTokens: agentPromptTokens } : {},
+        ...agentCompletionTokens > 0 ? { completionTokens: agentCompletionTokens } : {},
+        ...agentCostUsd !== void 0 ? { costUsd: agentCostUsd } : {}
       });
       context = `${context}
 
@@ -415,7 +481,8 @@ ${out.text}`);
       network: network.id,
       trace,
       finalOutput: trace[trace.length - 1]?.output ?? "",
-      ...totalTokens > 0 ? { totalTokens } : {}
+      ...totalTokens > 0 ? { totalTokens } : {},
+      ...hasCostEstimate ? { totalCostUsd } : {}
     };
   }
 

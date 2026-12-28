@@ -342,3 +342,49 @@ describe("standalone runner token telemetry", () => {
     expect(out.textContent).toContain("Total tokens: 7");
   });
 });
+
+describe("standalone runner cost estimation", () => {
+  it("reports estimated cost for a priced model", async () => {
+    const { manifest, network } = compileDagToAgenticSpec({
+      id: "c",
+      name: "C",
+      description: "C",
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent",
+          position: { x: 0, y: 0 },
+          data: { label: "A", kind: "causal_agent", instructions: "step", status: "idle" },
+        },
+      ],
+      edges: [],
+    });
+    const html = buildStandaloneHtml(manifest, network);
+    const runnerMatch = html.match(/<script>([\s\S]*?)<\/script>/)!;
+    const bundleMatch = html.match(/id="agentic-bundle">([\s\S]*?)<\/script>/)!;
+    const out = { textContent: "" };
+    const run = { disabled: false, onclick: null as null | (() => Promise<void>) };
+    const elements: Record<string, unknown> = {
+      "agentic-bundle": { textContent: bundleMatch[1] },
+      out,
+      run,
+      prompt: { value: "q" },
+      key: { value: "sk-test" },
+      "base-url": { value: "https://api.example.test/v1" },
+      model: { value: "gpt-4o-mini" },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "done" } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    new Function("document", "fetch", runnerMatch[1])(doc, mockFetch);
+    await run.onclick!();
+    expect(out.textContent).toContain("Total tokens: 1500");
+    expect(out.textContent).toContain("est. cost: $0.000450");
+  });
+});

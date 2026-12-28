@@ -1,4 +1,5 @@
 import type { CompiledNetworkJson, CompiledNetworkManifest } from "../compiler/specCompiler";
+import { PRICING_RULES } from "../runtime/pricing";
 
 /**
  * Generates a self-contained static HTML page embedding the compiled network
@@ -15,6 +16,29 @@ const RUNNER_SCRIPT = String.raw`
   var agents = bundle.network.agents || {};
   var out = document.getElementById("out");
   var runBtn = document.getElementById("run");
+  var PRICING_RULES = __PRICING_RULES__;
+
+  function findPrice(model) {
+    if (!model) return null;
+    var normalized = String(model).trim().toLowerCase();
+    if (!normalized) return null;
+    if (normalized.slice(-5) === ":free") return { input: 0, output: 0 };
+    var rules = PRICING_RULES.slice().sort(function (a, b) { return b.pattern.length - a.pattern.length; });
+    for (var i = 0; i < rules.length; i++) {
+      if (normalized.indexOf(rules[i].pattern) >= 0) {
+        return { input: rules[i].price.inputPerMillion, output: rules[i].price.outputPerMillion };
+      }
+    }
+    return null;
+  }
+
+  function formatUsd(amount) {
+    if (!isFinite(amount) || amount <= 0) return "$0.00";
+    if (amount < 0.0001) return "$" + amount.toFixed(8);
+    if (amount < 0.01) return "$" + amount.toFixed(6);
+    if (amount < 1) return "$" + amount.toFixed(4);
+    return "$" + amount.toFixed(2);
+  }
 
   function orderAgents() {
     var ids = Object.keys(agents);
@@ -74,16 +98,25 @@ const RUNNER_SCRIPT = String.raw`
       var content = choice && choice.message && choice.message.content;
       var usage = json.usage;
       var tokens = 0;
+      var promptTokens = 0;
+      var completionTokens = 0;
       if (usage && typeof usage === "object") {
+        var pt = typeof usage.prompt_tokens === "number" && isFinite(usage.prompt_tokens) && usage.prompt_tokens >= 0 ? usage.prompt_tokens : null;
+        var ct = typeof usage.completion_tokens === "number" && isFinite(usage.completion_tokens) && usage.completion_tokens >= 0 ? usage.completion_tokens : null;
+        promptTokens = pt || 0;
+        completionTokens = ct || 0;
         if (typeof usage.total_tokens === "number" && isFinite(usage.total_tokens) && usage.total_tokens >= 0) {
           tokens = usage.total_tokens;
         } else {
-          var pt = typeof usage.prompt_tokens === "number" && usage.prompt_tokens >= 0 ? usage.prompt_tokens : 0;
-          var ct = typeof usage.completion_tokens === "number" && usage.completion_tokens >= 0 ? usage.completion_tokens : 0;
-          tokens = pt + ct;
+          tokens = promptTokens + completionTokens;
         }
       }
-      return { content: (content || "(empty response)").trim(), tokens: tokens };
+      return {
+        content: (content || "(empty response)").trim(),
+        tokens: tokens,
+        promptTokens: promptTokens,
+        completionTokens: completionTokens
+      };
     });
   }
 
@@ -97,7 +130,11 @@ const RUNNER_SCRIPT = String.raw`
     var outputs = {};
     var lines = [];
     var totalTokens = 0;
+    var totalCostUsd = 0;
+    var hasCostEstimate = false;
     var runTokens = 0;
+    var runPromptTokens = 0;
+    var runCompletionTokens = 0;
     runBtn.disabled = true;
     out.textContent = "Running " + ordered.length + " agent(s)...";
     try {
@@ -130,6 +167,8 @@ const RUNNER_SCRIPT = String.raw`
         });
         var userPrompt = prompt + (upstream.length ? "\n\nUpstream Context:\n" + upstream.join("\n\n") : "") + (livePayload ? "\n\nFetched Live Payload:\n" + livePayload : "");
         runTokens = 0;
+        runPromptTokens = 0;
+        runCompletionTokens = 0;
         var produceOnce = async function (promptText) {
           var retries = Math.min(3, Math.max(0, Math.floor(Number(agent.retries) || 0)));
           var attempt = 0;
@@ -138,6 +177,8 @@ const RUNNER_SCRIPT = String.raw`
               if (!key) return "[Offline Demo] " + id + ": " + agent.instructions;
               var llmResult = await callLLM(cfg, agent.instructions || id, promptText);
               runTokens += llmResult.tokens || 0;
+              runPromptTokens += llmResult.promptTokens || 0;
+              runCompletionTokens += llmResult.completionTokens || 0;
               return llmResult.content;
             } catch (llmErr) {
               attempt += 1;
@@ -168,11 +209,23 @@ const RUNNER_SCRIPT = String.raw`
         if (livePayload) output = livePayload + "\n\n" + output;
         outputs[id] = output;
         totalTokens += runTokens;
+        var nodePrice = findPrice(cfg.model);
+        if (nodePrice && (runTokens > 0 || runPromptTokens > 0 || runCompletionTokens > 0)) {
+          var nodeCost = nodePrice.input === 0 && nodePrice.output === 0
+            ? 0
+            : (runPromptTokens > 0 || runCompletionTokens > 0)
+              ? (runPromptTokens / 1000000) * nodePrice.input + (runCompletionTokens / 1000000) * nodePrice.output
+              : (runTokens / 1000000) * nodePrice.input;
+          totalCostUsd += nodeCost;
+          hasCostEstimate = true;
+        }
         lines.push("[" + id + "]" + (runTokens > 0 ? " (" + runTokens + " tokens)" : "") + "\n" + output);
         out.textContent = lines.join("\n\n");
       }
-      if (totalTokens > 0) {
-        lines.push("Total tokens: " + totalTokens);
+      if (totalTokens > 0 || hasCostEstimate) {
+        lines.push(
+          "Total tokens: " + totalTokens + (hasCostEstimate ? " · est. cost: " + formatUsd(totalCostUsd) : "")
+        );
         out.textContent = lines.join("\n\n");
       }
     } catch (err) {
@@ -236,7 +289,7 @@ export function buildStandaloneHtml(
     <pre id="out">Ready.</pre>
   </div>
   <script type="application/json" id="agentic-bundle">${serialized}</script>
-  <script>${RUNNER_SCRIPT}</script>
+  <script>${RUNNER_SCRIPT.replace("__PRICING_RULES__", JSON.stringify(PRICING_RULES))}</script>
 </body>
 </html>`;
 }

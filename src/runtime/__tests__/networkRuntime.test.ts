@@ -486,3 +486,42 @@ describe("networkRuntime token telemetry", () => {
     expect(result.totalTokens).toBe(30);
   });
 });
+
+describe("networkRuntime cost estimation", () => {
+  it("records prompt/completion breakdown and total estimated cost", async () => {
+    const byok: ByokConfig = {
+      provider: "openai",
+      apiKey: "k",
+      baseUrl: "https://api.example.test/v1",
+      model: "gpt-4o-mini",
+    };
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/agent-manifest.json")) {
+        return jsonResponse({ networks: [{ id: "n", network_file: "/n.json" }] });
+      }
+      if (url.endsWith("/n.json")) {
+        return jsonResponse({
+          id: "n",
+          front_agent: "a",
+          agents: { a: { instructions: "step" } },
+        });
+      }
+      return jsonResponse({
+        choices: [{ message: { content: "ok" } }],
+        usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+      });
+    }) as unknown as typeof fetch;
+    const result = await runAgentNetwork(
+      "https://site.test/agent-manifest.json",
+      "q",
+      byok,
+      null,
+      { fetchImpl }
+    );
+    expect(result.trace[0].promptTokens).toBe(1000);
+    expect(result.trace[0].completionTokens).toBe(500);
+    expect(result.trace[0].costUsd).toBeCloseTo(0.00045, 10);
+    expect(result.totalCostUsd).toBeCloseTo(0.00045, 10);
+  });
+});

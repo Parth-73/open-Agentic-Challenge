@@ -3,6 +3,7 @@ import { Globe, Play, Download, RefreshCw } from "lucide-react";
 import type { ByokConfig } from "../runtime/byok";
 import type { AgentManifest, NetworkRunResult } from "../runtime/networkRuntime";
 import { runAgentNetwork } from "../runtime/networkRuntime";
+import { formatUsd } from "../runtime/pricing";
 import { fetchPeerManifest, fetchPeerNetwork, resolvePeerUrl } from "../runtime/peerDiscovery";
 import type { NetworkDagInput } from "../utils/networkToDag";
 import { Button } from "./ui/button";
@@ -79,7 +80,7 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
       setNotice(
         `Executed "${result.network}" on ${result.site} (${result.trace.length} agent(s)${
           result.totalTokens !== undefined ? `, ${result.totalTokens} tokens` : ""
-        }).`
+        }${result.totalCostUsd !== undefined ? `, est. ${formatUsd(result.totalCostUsd)}` : ""}).`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run network");
@@ -220,6 +221,7 @@ export function PeerExplorerModal({ byok, onImportNetwork, onClose }: PeerExplor
                   <span className="text-zinc-500">
                     {entry.durationMs}ms
                     {entry.tokens !== undefined ? ` · ${entry.tokens} tok` : ""}
+                    {entry.costUsd !== undefined ? ` · ${formatUsd(entry.costUsd)}` : ""}
                   </span>
                 </div>
                 <pre className="text-[11px] text-zinc-300 whitespace-pre-wrap break-words">

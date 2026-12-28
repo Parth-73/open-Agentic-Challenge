@@ -515,3 +515,41 @@ describe("browserRunner token telemetry", () => {
     expect(logs[0].tokens).toBeUndefined();
   });
 });
+
+describe("browserRunner cost estimation", () => {
+  it("records prompt/completion tokens and estimated cost per node", async () => {
+    const byok: ByokConfig = {
+      provider: "openai",
+      apiKey: "sk-test",
+      baseUrl: "https://api.example.test/v1",
+      model: "gpt-4o-mini",
+    };
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "ok" } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )) as unknown as typeof fetch;
+    const dag = {
+      id: "c",
+      name: "C",
+      description: "C",
+      edges: [],
+      nodes: [
+        {
+          id: "a",
+          type: "causal_agent" as const,
+          position: { x: 0, y: 0 },
+          data: { label: "A", kind: "causal_agent" as const, instructions: "x", status: "idle" as const },
+        },
+      ],
+    };
+    const logs = await executeDagInBrowser(dag, "q", byok, () => {}, { fetchImpl });
+    expect(logs[0].promptTokens).toBe(1000);
+    expect(logs[0].completionTokens).toBe(500);
+    // 1000 @ 0.15/M + 500 @ 0.60/M = 0.00015 + 0.0003 = 0.00045
+    expect(logs[0].costUsd).toBeCloseTo(0.00045, 10);
+  });
+});

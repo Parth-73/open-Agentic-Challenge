@@ -7,6 +7,7 @@ import {
 } from "./byok";
 import { DEFAULT_FETCH_TIMEOUT_MS, RequestTimeoutError, fetchWithTimeout } from "./fetchTimeout";
 import { layoutDagNodes } from "../utils/layoutDag";
+import { estimateUsageCost } from "./pricing";
 
 export interface NodeRunLog {
   nodeId: string;
@@ -18,6 +19,12 @@ export interface NodeRunLog {
   attempts?: number;
   /** Total LLM tokens reported by the provider, when available. */
   tokens?: number;
+  /** Prompt/input tokens reported by the provider, when available. */
+  promptTokens?: number;
+  /** Completion/output tokens reported by the provider, when available. */
+  completionTokens?: number;
+  /** Estimated USD cost based on the configured model's list price. */
+  costUsd?: number;
 }
 
 export interface ExecuteDagOptions {
@@ -198,7 +205,13 @@ export async function executeDagInBrowser(
 
   const runNode = async (
     node: AgentDagNode
-  ): Promise<{ output: string; tokens?: number }> => {
+  ): Promise<{
+    output: string;
+    tokens?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    costUsd?: number;
+  }> => {
     const parentOutputs = (deps.get(node.id) ?? [])
       .map((source) => `${source}: ${outputs.get(source) ?? ""}`)
       .filter((line) => !line.endsWith(": "))
@@ -267,6 +280,21 @@ export async function executeDagInBrowser(
       ? `${combinedPrompt}\n\nFetched Live Payload:\n${result}`
       : combinedPrompt;
     let tokensUsed = 0;
+    let promptTokensUsed = 0;
+    let completionTokensUsed = 0;
+    const buildUsageFields = () => {
+      const costUsd = estimateUsageCost(byok.model, {
+        promptTokens: promptTokensUsed,
+        completionTokens: completionTokensUsed,
+        totalTokens: tokensUsed,
+      });
+      return {
+        ...(tokensUsed > 0 ? { tokens: tokensUsed } : {}),
+        ...(promptTokensUsed > 0 ? { promptTokens: promptTokensUsed } : {}),
+        ...(completionTokensUsed > 0 ? { completionTokens: completionTokensUsed } : {}),
+        ...(costUsd !== undefined ? { costUsd } : {}),
+      };
+    };
 
     if (node.data.kind === "loop") {
       const rawIterations = node.data.maxIterations ?? 2;
@@ -288,6 +316,8 @@ export async function executeDagInBrowser(
           { signal: options.signal, timeoutMs, fetchImpl }
         );
         tokensUsed += out.usage?.totalTokens ?? 0;
+        promptTokensUsed += out.usage?.promptTokens ?? 0;
+        completionTokensUsed += out.usage?.completionTokens ?? 0;
         if (i > 1 && out.content === previous) {
           // Stable output: no need to burn further iterations.
           break;
@@ -297,7 +327,7 @@ export async function executeDagInBrowser(
       }
       return {
         output: result + iterationOutputs.join("\n\n"),
-        ...(tokensUsed > 0 ? { tokens: tokensUsed } : {}),
+        ...buildUsageFields(),
       };
     }
 
@@ -308,9 +338,11 @@ export async function executeDagInBrowser(
       { signal: options.signal, timeoutMs, fetchImpl }
     );
     tokensUsed += llmOut.usage?.totalTokens ?? 0;
+    promptTokensUsed += llmOut.usage?.promptTokens ?? 0;
+    completionTokensUsed += llmOut.usage?.completionTokens ?? 0;
     return {
       output: result + llmOut.content,
-      ...(tokensUsed > 0 ? { tokens: tokensUsed } : {}),
+      ...buildUsageFields(),
     };
   };
 
@@ -371,6 +403,9 @@ export async function executeDagInBrowser(
           let success = false;
           let result = "";
           let tokens: number | undefined;
+          let promptTokens: number | undefined;
+          let completionTokens: number | undefined;
+          let costUsd: number | undefined;
           let lastError: unknown = null;
 
           while (attempts < maxAttempts) {
@@ -379,6 +414,9 @@ export async function executeDagInBrowser(
               const runResult = await runNode(node);
               result = runResult.output;
               tokens = runResult.tokens;
+              promptTokens = runResult.promptTokens;
+              completionTokens = runResult.completionTokens;
+              costUsd = runResult.costUsd;
               success = true;
               break;
             } catch (err) {
@@ -405,6 +443,9 @@ export async function executeDagInBrowser(
               output: result,
               attempts,
               ...(tokens !== undefined ? { tokens } : {}),
+              ...(promptTokens !== undefined ? { promptTokens } : {}),
+              ...(completionTokens !== undefined ? { completionTokens } : {}),
+              ...(costUsd !== undefined ? { costUsd } : {}),
             });
           } else {
             const msg = lastError instanceof Error ? lastError.message : String(lastError);

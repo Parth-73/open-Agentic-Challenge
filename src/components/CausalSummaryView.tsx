@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { NodeRunLog } from "../runtime/browserRunner";
+import { formatUsd } from "../runtime/pricing";
 
 interface CausalSummaryViewProps {
   logs: NodeRunLog[];
@@ -23,6 +24,8 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
   const succeeded = logs.filter((l) => l.status === "success").length;
   const totalMs = logs.reduce((sum, l) => sum + l.durationMs, 0);
   const totalTokens = logs.reduce((sum, l) => sum + (l.tokens ?? 0), 0);
+  const hasCostEstimate = logs.some((l) => l.costUsd !== undefined);
+  const totalCost = logs.reduce((sum, l) => sum + (l.costUsd ?? 0), 0);
 
   const handleCopy = (nodeId: string, text: string) => {
     void navigator.clipboard?.writeText(text);
@@ -39,6 +42,7 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
         <span>
           Total runtime: {totalMs}ms
           {totalTokens > 0 ? ` · ${totalTokens} tokens` : ""}
+          {hasCostEstimate ? ` · est. ${formatUsd(totalCost)}` : ""}
         </span>
       </div>
 
@@ -56,7 +60,11 @@ export function CausalSummaryView({ logs, isRunning }: CausalSummaryViewProps) {
                 <span
                   title={`${log.attempts ?? 1} attempt(s)${
                     log.tokens !== undefined ? ` · ${log.tokens} tokens` : ""
-                  }`}
+                  }${
+                    log.promptTokens !== undefined || log.completionTokens !== undefined
+                      ? ` (in ${log.promptTokens ?? 0} / out ${log.completionTokens ?? 0})`
+                      : ""
+                  }${log.costUsd !== undefined ? ` · est. ${formatUsd(log.costUsd)}` : ""}`}
                   className={`font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${
                     log.status === "success"
                       ? "border-lime-600 bg-lime-950 text-lime-300"

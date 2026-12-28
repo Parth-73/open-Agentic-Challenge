@@ -5,6 +5,7 @@ import {
   RequestTimeoutError,
   fetchWithTimeout,
 } from "./fetchTimeout";
+import { estimateUsageCost } from "./pricing";
 
 /**
  * Standalone Open Agentic Web runtime.
@@ -51,6 +52,9 @@ export interface NetworkTraceEntry {
   output: string;
   durationMs: number;
   tokens?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  costUsd?: number;
 }
 
 export interface NetworkRunResult {
@@ -60,6 +64,7 @@ export interface NetworkRunResult {
   trace: NetworkTraceEntry[];
   finalOutput: string;
   totalTokens?: number;
+  totalCostUsd?: number;
 }
 
 export interface RunNetworkOptions {
@@ -246,17 +251,28 @@ function delayMs(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
-function parseNetworkUsage(raw: unknown): number | undefined {
+interface ParsedNetworkUsage {
+  totalTokens: number;
+  promptTokens?: number;
+  completionTokens?: number;
+}
+
+function parseNetworkUsage(raw: unknown): ParsedNetworkUsage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const record = raw as Record<string, unknown>;
   const num = (v: unknown): number | undefined =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
   const explicitTotal = num(record.total_tokens);
-  if (explicitTotal !== undefined) return explicitTotal;
   const prompt = num(record.prompt_tokens);
   const completion = num(record.completion_tokens);
-  if (prompt === undefined && completion === undefined) return undefined;
-  return (prompt ?? 0) + (completion ?? 0);
+  const computedTotal =
+    explicitTotal ?? (prompt !== undefined || completion !== undefined ? (prompt ?? 0) + (completion ?? 0) : undefined);
+  if (computedTotal === undefined) return undefined;
+  return {
+    totalTokens: computedTotal,
+    ...(prompt !== undefined ? { promptTokens: prompt } : {}),
+    ...(completion !== undefined ? { completionTokens: completion } : {}),
+  };
 }
 
 export async function runAgentNetwork(
@@ -295,6 +311,8 @@ export async function runAgentNetwork(
   const outputs = new Map<string, string>();
   const trace: NetworkTraceEntry[] = [];
   let totalTokens = 0;
+  let totalCostUsd = 0;
+  let hasCostEstimate = false;
   let context = String(inputPrompt ?? "");
 
   for (const agentId of orderedIds) {
@@ -377,7 +395,12 @@ export async function runAgentNetwork(
 
     const produceOnce = async (
       promptText: string
-    ): Promise<{ text: string; tokens?: number }> => {
+    ): Promise<{
+      text: string;
+      tokens?: number;
+      promptTokens?: number;
+      completionTokens?: number;
+    }> => {
       if (!byokConfig || byokConfig.provider === "demo" || !byokConfig.baseUrl) {
         return { text: `[Demo Runtime] ${agentId}: ${agent.instructions}` };
       }
@@ -424,16 +447,29 @@ export async function runAgentNetwork(
         choices?: Array<{ message?: { content?: string } }>;
         usage?: unknown;
       };
-      const tokens = parseNetworkUsage(llmJson.usage);
+      const usage = parseNetworkUsage(llmJson.usage);
       return {
         text: llmJson.choices?.[0]?.message?.content?.trim() ?? "",
-        ...(tokens !== undefined ? { tokens } : {}),
+        ...(usage !== undefined
+          ? {
+              tokens: usage.totalTokens,
+              ...(usage.promptTokens !== undefined ? { promptTokens: usage.promptTokens } : {}),
+              ...(usage.completionTokens !== undefined
+                ? { completionTokens: usage.completionTokens }
+                : {}),
+            }
+          : {}),
       };
     };
 
     const produceWithRetries = async (
       promptText: string
-    ): Promise<{ text: string; tokens?: number }> => {
+    ): Promise<{
+      text: string;
+      tokens?: number;
+      promptTokens?: number;
+      completionTokens?: number;
+    }> => {
       let attempt = 0;
       for (;;) {
         attempt += 1;
@@ -455,6 +491,8 @@ export async function runAgentNetwork(
 
     let output = prefix;
     let agentTokens = 0;
+    let agentPromptTokens = 0;
+    let agentCompletionTokens = 0;
     if (agent.kind === "loop") {
       const rawIterations = agent.max_iterations ?? 2;
       const maxIterations = Math.min(
@@ -470,6 +508,8 @@ export async function runAgentNetwork(
             : `${userContent}\n\nPrevious iteration output:\n${previous}\n\nRefine or continue the solution.`;
         const out = await produceWithRetries(prompt);
         agentTokens += out.tokens ?? 0;
+        agentPromptTokens += out.promptTokens ?? 0;
+        agentCompletionTokens += out.completionTokens ?? 0;
         if (i > 1 && out.text === previous) break;
         parts.push(`[Iteration ${i}/${maxIterations}]\n${out.text}`);
         previous = out.text;
@@ -478,9 +518,20 @@ export async function runAgentNetwork(
     } else {
       const out = await produceWithRetries(userContent);
       agentTokens += out.tokens ?? 0;
+      agentPromptTokens += out.promptTokens ?? 0;
+      agentCompletionTokens += out.completionTokens ?? 0;
       output += out.text;
     }
 
+    const agentCostUsd = estimateUsageCost(byokConfig?.model, {
+      promptTokens: agentPromptTokens || undefined,
+      completionTokens: agentCompletionTokens || undefined,
+      totalTokens: agentTokens || undefined,
+    });
+    if (agentCostUsd !== undefined) {
+      hasCostEstimate = true;
+      totalCostUsd += agentCostUsd;
+    }
     totalTokens += agentTokens;
     outputs.set(agentId, output);
     trace.push({
@@ -489,6 +540,9 @@ export async function runAgentNetwork(
       output,
       durationMs: Date.now() - started,
       ...(agentTokens > 0 ? { tokens: agentTokens } : {}),
+      ...(agentPromptTokens > 0 ? { promptTokens: agentPromptTokens } : {}),
+      ...(agentCompletionTokens > 0 ? { completionTokens: agentCompletionTokens } : {}),
+      ...(agentCostUsd !== undefined ? { costUsd: agentCostUsd } : {}),
     });
     context = `${context}\n\n[${agentId}]: ${output}`;
   }
@@ -500,5 +554,6 @@ export async function runAgentNetwork(
     trace,
     finalOutput: trace[trace.length - 1]?.output ?? "",
     ...(totalTokens > 0 ? { totalTokens } : {}),
+    ...(hasCostEstimate ? { totalCostUsd } : {}),
   };
 }
