@@ -15,7 +15,17 @@ const HISTORY_KEY = "open_agentic_dag_run_history_v1";
 export function loadRunHistory(): DagRunRecord[] {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
-    return raw ? (JSON.parse(raw) as DagRunRecord[]) : [];
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is DagRunRecord =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as DagRunRecord).runId === "string" &&
+        typeof (entry as DagRunRecord).dagId === "string" &&
+        Array.isArray((entry as DagRunRecord).logs)
+    );
   } catch {
     return [];
   }
@@ -24,7 +34,11 @@ export function loadRunHistory(): DagRunRecord[] {
 export function saveRunRecord(record: DagRunRecord): DagRunRecord[] {
   const prev = loadRunHistory();
   const next = [record, ...prev].slice(0, 20);
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / private-mode errors; keep in-memory history.
+  }
   return next;
 }
 

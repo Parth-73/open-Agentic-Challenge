@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
   addEdge,
   applyEdgeChanges,
@@ -10,11 +10,9 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { DAG_TEMPLATES, type TemplatePreset } from "../data/templates";
-import {
-  compileDagToAgenticSpec,
-  validateDagSpec,
-  type CompiledNetworkJson,
-} from "../compiler/specCompiler";
+import { compileDagToAgenticSpec, validateDagSpec } from "../compiler/specCompiler";
+import { parseNetworkJson, parsePersistedDag } from "../compiler/parseDag";
+import { dagHistoryReducer } from "../state/dagHistory";
 import { loadRunHistory, saveRunRecord, type DagRunRecord } from "../components/AirflowRunGrid";
 import { loadByokConfig, saveByokConfig, type ByokConfig } from "../runtime/byok";
 import {
@@ -30,19 +28,21 @@ const WORKSPACE_STORAGE_KEY = "open_agentic_dag_workspace_v1";
 
 function loadInitialDag(): AgentDagSpec {
   try {
-    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as AgentDagSpec;
-      if (parsed?.nodes?.length) return parsed;
-    }
+    const parsed = parsePersistedDag(localStorage.getItem(WORKSPACE_STORAGE_KEY));
+    if (parsed) return parsed;
   } catch {
-    // Ignore malformed workspace cache
+    // Ignore unavailable storage (private mode / SSR)
   }
   return DAG_TEMPLATES[0];
 }
 
 export function useDagWorkspace() {
-  const [activeDag, setActiveDag] = useState<AgentDagSpec>(loadInitialDag);
+  const [history, dispatch] = useReducer(dagHistoryReducer, undefined, () => ({
+    present: loadInitialDag(),
+    past: [],
+    future: [],
+  }));
+  const activeDag = history.present;
   const [dagKey, setDagKey] = useState(() => activeDag.id);
   const [layoutDir, setLayoutDir] = useState<"LR" | "TB">("LR");
   const [runInput, setRunInput] = useState(DAG_TEMPLATES[0].sampleInput);
@@ -55,8 +55,6 @@ export function useDagWorkspace() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [watchMode, setWatchMode] = useState(false);
-  const [undoStack, setUndoStack] = useState<AgentDagSpec[]>([]);
-  const [redoStack, setRedoStack] = useState<AgentDagSpec[]>([]);
 
   useEffect(() => {
     try {
@@ -67,37 +65,22 @@ export function useDagWorkspace() {
   }, [activeDag]);
 
   const commitDag = useCallback((updater: (prev: AgentDagSpec) => AgentDagSpec) => {
-    setActiveDag((prev) => {
-      const next = updater(prev);
-      setUndoStack((u) => [...u.slice(-19), prev]);
-      setRedoStack([]);
-      return next;
-    });
+    dispatch({ type: "commit", updater });
   }, []);
 
-  const handleUndo = useCallback(() => {
-    setUndoStack((u) => {
-      if (u.length === 0) return u;
-      const previous = u[u.length - 1];
-      setActiveDag((curr) => {
-        setRedoStack((r) => [...r, curr]);
-        return previous;
-      });
-      return u.slice(0, -1);
-    });
-  }, []);
+  const replaceDag = useCallback(
+    (updater: AgentDagSpec | ((prev: AgentDagSpec) => AgentDagSpec)) => {
+      if (typeof updater === "function") {
+        dispatch({ type: "update", updater });
+      } else {
+        dispatch({ type: "replace", dag: updater });
+      }
+    },
+    []
+  );
 
-  const handleRedo = useCallback(() => {
-    setRedoStack((r) => {
-      if (r.length === 0) return r;
-      const next = r[r.length - 1];
-      setActiveDag((curr) => {
-        setUndoStack((u) => [...u, curr]);
-        return next;
-      });
-      return r.slice(0, -1);
-    });
-  }, []);
+  const handleUndo = useCallback(() => dispatch({ type: "undo" }), []);
+  const handleRedo = useCallback(() => dispatch({ type: "redo" }), []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -155,7 +138,7 @@ export function useDagWorkspace() {
   );
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
-    setActiveDag((prev) => {
+    replaceDag((prev) => {
       const rfNodes: Node[] = prev.nodes.map((n) => ({
         id: n.id,
         type: n.type,
@@ -177,7 +160,7 @@ export function useDagWorkspace() {
   }, []);
 
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
-    setActiveDag((prev) => {
+    replaceDag((prev) => {
       const nextEdges = applyEdgeChanges<Edge>(changes, prev.edges as Edge[]);
       return {
         ...prev,
@@ -192,7 +175,7 @@ export function useDagWorkspace() {
   }, []);
 
   const onConnect = useCallback((connection: Connection) => {
-    setActiveDag((prev) => {
+    replaceDag((prev) => {
       const nextEdges = addEdge(connection, prev.edges as Edge[]);
       return {
         ...prev,
@@ -207,7 +190,7 @@ export function useDagWorkspace() {
   }, []);
 
   const handleSelectTemplate = (tpl: TemplatePreset) => {
-    setActiveDag({ ...tpl, nodes: layoutDagNodes(tpl.nodes, tpl.edges, layoutDir) });
+    replaceDag({ ...tpl, nodes: layoutDagNodes(tpl.nodes, tpl.edges, layoutDir) });
     setDagKey(`${tpl.id}_${Date.now()}`);
     setRunInput(tpl.sampleInput);
     setSelectedNodeId(null);
@@ -219,7 +202,7 @@ export function useDagWorkspace() {
     setIsGenerating(true);
     try {
       const next = await generateDagFromPrompt(promptText, byok);
-      setActiveDag({ ...next, nodes: layoutDagNodes(next.nodes, next.edges, layoutDir) });
+      replaceDag({ ...next, nodes: layoutDagNodes(next.nodes, next.edges, layoutDir) });
       setDagKey(`gen_${Date.now()}`);
       setRunInput(promptText);
       setSelectedNodeId(null);
@@ -300,7 +283,7 @@ export function useDagWorkspace() {
   };
 
   const handleAutoLayout = () => {
-    setActiveDag((prev) => ({
+    replaceDag((prev) => ({
       ...prev,
       nodes: layoutDagNodes(prev.nodes, prev.edges, layoutDir),
     }));
@@ -309,7 +292,7 @@ export function useDagWorkspace() {
   const handleToggleLayoutDir = () => {
     const nextDir = layoutDir === "LR" ? "TB" : "LR";
     setLayoutDir(nextDir);
-    setActiveDag((prev) => ({
+    replaceDag((prev) => ({
       ...prev,
       nodes: layoutDagNodes(prev.nodes, prev.edges, nextDir),
     }));
@@ -317,7 +300,7 @@ export function useDagWorkspace() {
   };
 
   const handleResetStatus = () => {
-    setActiveDag((prev) => ({
+    replaceDag((prev) => ({
       ...prev,
       nodes: prev.nodes.map((n) => ({
         ...n,
@@ -329,15 +312,11 @@ export function useDagWorkspace() {
 
   const handleImportBundle = (jsonText: string) => {
     try {
-      const parsed = JSON.parse(jsonText) as
-        | CompiledNetworkJson
-        | { network?: CompiledNetworkJson };
-      const net =
-        "network" in parsed && parsed.network ? parsed.network : (parsed as CompiledNetworkJson);
-      if (!net?.agents) return;
+      const net = parseNetworkJson(jsonText);
+      if (!net) return;
 
       const nodes: AgentDagNode[] = Object.entries(net.agents).map(([id, agent]) => {
-        const kind = (agent.kind as AgentNodeKind) || "causal_agent";
+        const kind = agent.kind as AgentNodeKind;
         return {
           id,
           type: kind,
@@ -351,15 +330,18 @@ export function useDagWorkspace() {
           },
         };
       });
+      const validIds = new Set(nodes.map((n) => n.id));
       const edges = Object.entries(net.agents).flatMap(([source, agent]) =>
-        (agent.downstream ?? []).map((target, idx) => ({
-          id: `imp_${source}_${target}_${idx}`,
-          source,
-          target,
-        }))
+        (agent.downstream ?? [])
+          .filter((target) => validIds.has(target) && target !== source)
+          .map((target, idx) => ({
+            id: `imp_${source}_${target}_${idx}`,
+            source,
+            target,
+          }))
       );
 
-      setActiveDag({
+      replaceDag({
         id: net.id || `imported_${Date.now()}`,
         name: net.name || "Imported Network",
         description: net.description || "Imported from Open Agentic Web JSON",
@@ -380,7 +362,7 @@ export function useDagWorkspace() {
     setActiveTab("runs");
 
     const updateNodeStatus = (nodeId: string, status: NodeRunStatus, output?: string) => {
-      setActiveDag((prev) => ({
+      replaceDag((prev) => ({
         ...prev,
         nodes: prev.nodes.map((n) =>
           n.id === nodeId
@@ -462,8 +444,8 @@ export function useDagWorkspace() {
     setSelectedEdgeId,
     watchMode,
     toggleWatchMode: () => setWatchMode((w) => !w),
-    canUndo: undoStack.length > 0,
-    canRedo: redoStack.length > 0,
+    canUndo: history.past.length > 0,
+    canRedo: history.future.length > 0,
     handleUndo,
     handleRedo,
     compiled,
