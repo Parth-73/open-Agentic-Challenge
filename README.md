@@ -14,7 +14,7 @@ Traditional agentic apps rely on heavy server-side Python backends. The **Open A
 - **Drag-and-Drop Visual DAG Canvas:** 7 typed node primitives (`Trigger`, `Data Fetch`, `Causal Agent`, `Peer Agentic Site`, `Loop`, `Approval Gate`, `Output`) with `dagre` auto-layout (`LR` / `TB`), edge label editing, Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`), and `localStorage` persistence.
 - **100% Browser-Native Execution (BYOK):** Topological DAG execution in the browser supporting **NVIDIA NIM** (`nvapi-...` via local Vite proxy + Vercel Edge proxy), **Mozilla Otari**, **OpenRouter**, **OpenAI-compatible**, **Local Ollama**, and an offline **Demo Simulator**—complete with a **Test Connection** ping inside the BYOK modal.
 - **Live Data & Watch Mode:** `Data Fetch` nodes pull live JSON/text APIs (including 1-click **CoinGecko** and **HackerNews** presets), and **Watch 30s** mode continuously re-runs the DAG.
-- **Airflow-Style Telemetry & Spec Export:** Stage-by-stage **Causal & Output View**, persistent **Airflow Run Grid**, live spec validator (cycle & peer-URL checks), and 1-click export of `agent-manifest.json`, `<id>.network.json`, and standalone `index.html`.
+- **Airflow-Style Telemetry & Spec Export:** Stage-by-stage **Causal & Output View**, persistent **Airflow Run Grid**, live spec validator (cycle & peer-URL checks), cancelable parallel runs with timeout handling, and 1-click export of `agent-manifest.json`, `<id>.network.json`, and a functional standalone `index.html` (BYOK or offline).
 
 ---
 
@@ -167,7 +167,7 @@ sequenceDiagram
 ## Open Agentic Web MVP Spec Compliance
 - **Public Manifest:** [`public/agent-manifest.json`](public/agent-manifest.json)
 - **Network Definitions:** [`public/networks/`](public/networks/) (`causal-watcher.network.json`, `resource-os.network.json`, `price-tracker.network.json`)
-- **Browser Runtime:** [`public/runtime/browser-runtime.js`](public/runtime/browser-runtime.js) (exposes `window.OpenAgenticRuntime.runAgentNetwork`)
+- **Browser Runtime:** [`public/runtime/browser-runtime.js`](public/runtime/browser-runtime.js) (exposes `window.OpenAgenticRuntime.runAgentNetwork`; generated from [`src/runtime/networkRuntime.ts`](src/runtime/networkRuntime.ts) via `npm run build:runtime`)
 - **BYOK Support:** [`src/runtime/byok.ts`](src/runtime/byok.ts) + CORS proxy ([`vite.config.ts`](vite.config.ts) & [`api/nvidia/[...path].ts`](api/nvidia/%5B...path%5D.ts))
 
 ---
@@ -184,7 +184,7 @@ npm run dev
 # 3. Run unit test suite (Vitest)
 npm test
 
-# 4. Build for production
+# 4. Build for production (also regenerates public/runtime/browser-runtime.js)
 npm run build
 
 # 5. Capture all 10 documentation screenshots via headless Chromium

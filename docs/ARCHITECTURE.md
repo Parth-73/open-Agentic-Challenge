@@ -2,14 +2,32 @@
 
 ## Why This Architecture
 To satisfy the **Open Agentic Web Challenge** specification:
-1. **Browser-Native Execution:** All agent orchestration runs client-side in the browser via `/runtime/browser-runtime.js` (to be backed by `@cognizant-ai-lab/neuro-san` / `nsdeploy`).
+1. **Browser-Native Execution:** All agent orchestration runs client-side in the browser.
+   The public runtime at `/runtime/browser-runtime.js` is bundled by
+   `scripts/build-runtime.mjs` from the single TypeScript source
+   `src/runtime/networkRuntime.ts`, so the standalone site runtime and the
+   workbench runtime share the same semantics (topological ordering, timeouts,
+   relative URL resolution, NVIDIA proxy routing).
 2. **Conforming Discovery:** Public `/agent-manifest.json` and `/networks/*.network.json` files describe all available agent networks.
-3. **BYOK:** Users supply their own keys in `localStorage` (Mozilla Otari, OpenRouter, Ollama).
+3. **BYOK:** Users supply their own keys in `localStorage` (Mozilla Otari, OpenRouter, NVIDIA NIM, Ollama, OpenAI-compatible). Keys are validated on load and sent only to the selected provider.
 
 ## Core Layers
 1. **Visual DAG Canvas (`React Flow` + `dagre`):** Auto-layouts typed nodes (`trigger`, `data_fetch`, `peer_agentic_site`, `causal_agent`, `loop`, `gate`, `output`) generated from natural language or templates.
 2. **Spec Compiler (`src/compiler/specCompiler.ts`):** Deterministically compiles the visual DAG into valid `agent-manifest.json` and `.network.json`.
-3. **Airflow-Style Run Inspector:** Displays per-node run status (`queued`, `running`, `success`, `failed`) and 1st/2nd-order causal outputs.
-4. **Built-in Showcase Templates:**
-   - `causal-watcher`: Live Event & Causal Market/Price Tracker.
-   - `resource-os`: Decentralised ResourceOS Coordinator querying peer agentic sites.
+3. **Schema Validation (`src/compiler/parseDag.ts`):** Sanitizes persisted workspaces, imported network JSON, and LLM-generated DAGs (drops dangling edges, duplicate ids, unknown node kinds; coerces bad fields).
+4. **DAG History Reducer (`src/state/dagHistory.ts`):** Pure reducer owning the active DAG plus bounded undo/redo stacks; UI state updates are side-effect free.
+5. **Execution Engine (`src/runtime/browserRunner.ts`):** Runs independent branches concurrently, propagates failures to all downstream dependents (marked failed/skipped instead of stuck queued), detects cycles, and honors abort signals and per-request timeouts.
+6. **Fetch Timeouts (`src/runtime/fetchTimeout.ts`):** Shared `fetchWithTimeout` helper used by the workbench runner, BYOK client, and standalone runtime.
+7. **CORS Edge Proxy (`api/nvidia/[...path].ts`):** Vercel Edge Function with a path/method allowlist, 1 MB body cap, and rate-limit header forwarding. Vite dev proxy mirrors this at `/nvidia-api`.
+8. **Airflow-Style Run Inspector:** Displays per-node run status (`queued`, `running`, `success`, `failed`) and 1st/2nd-order causal outputs. Run history is validated on load and write failures are tolerated.
+9. **Standalone HTML Export (`src/utils/exportStandaloneHtml.ts`):** Embeds the compiled network plus a runner that executes the network against an OpenAI-compatible BYOK endpoint or falls back to an offline demo.
+
+## Built-in Showcase Templates
+- `causal-watcher`: Live Event & Causal Market/Price Tracker.
+- `resource-os`: Decentralised ResourceOS Coordinator querying peer agentic sites.
+- `price-tracker`: Flight & Rent Price Watcher.
+
+## Local Verification
+- `npm test` — Vitest suite covering compiler, parser, reducer, runtimes, BYOK, edge proxy, layout, and standalone export.
+- `npm run build` — rebuilds `public/runtime/browser-runtime.js`, type-checks, and bundles the app with vendor chunk splitting.
+- `npm run build:runtime` — regenerates only the public standalone runtime bundle.
